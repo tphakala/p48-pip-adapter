@@ -1,190 +1,274 @@
 #!/usr/bin/env python3
 """
-Draw a properly wired schematic of the P48 -> 8V PIP adapter with schemdraw and
-save it to images/schematic.webp (rasterized via Inkscape).  Wired by transistor
-anchor (base/emitter/collector); topology matches netlist.py exactly (rev-E, with
-the low-Z emitter-bypass output network CBx/RBx):
+Draw the schematic of the P48 -> 8V PIP adapter (rev F) with schemdraw and save
+it to images/schematic.svg + images/schematic.webp (rasterized via Inkscape).
 
-  GND    J1.1 MIC1.2 D1.A C1.2 C3.2 C4.2 C5.2 R4.2 R7.2 Q2.C Q3.C
-  P2     J1.2 R1.1 RB2.2            P3   J1.3 R9.1 Q1.C R2.1 RB3.2
-  VPIP   Q1.E C1.1 C5.1 R10.1 R3.1 R6.1
-  VREF   R9.2 D1.K C4.1 R8.1        Q1B  R8.2 Q1.B
-  MICOUT MIC1.1 R10.2 C2.1
-  Q2B    R3.2 R4.1 C2.2 Q2.B        Q2E  R1.2 Q2.E CB2.1
-  Q3B    R6.2 R7.1 C3.1 Q3.B        Q3E  R2.2 Q3.E CB3.1
-  NB2    CB2.2 RB2.1                NB3  CB3.2 RB3.1
+Every connection is drawn as a wire -- no named net flags -- and the phantom
+source inside the preamp is shown (in grey) so it is clear where the supply
+comes from.  The topology matches netlist.py exactly:
+
+  GND    J1.1 MIC1.2 D1.A D4.1 C1.2 C4.2 C5.2 C6.2 C7.2 R4.2 R7.2 R5.2
+  P2     J1.2 RB2.1 C6.1            P3     J1.3 RB3.1 C7.1
+  T2     RB2.2 R1.1 CB2.1 R3.1      T3     RB3.2 R2.1 CB3.1 R6.1
+  Q2E    R1.2 CB2.2 Q2.E D2.K       Q3E    R2.2 CB3.2 Q3.E D3.K
+  Q2B    R3.2 R4.1 C2.2 Q2.B D2.A   Q3B    R6.2 R7.1 C3.1 Q3.B D3.A
+  N3     C3.2 R5.1
+  MICOUT MIC1.1 R10.2 C2.1 C5.1 D4.3
+  VPIP   R9.2 C4.1 R10.1 D4.2
+  VRAW   Q2.C Q3.C D1.K C1.1 R9.1
 
     python scripts/gen_schematic.py
+
+check_against_netlist() cross-checks the part values printed on the drawing
+against netlist.py, so a value change that is not carried into the figure
+fails loudly instead of silently drifting.
 """
 import os
 import shutil
 import subprocess
+import sys
 
 import schemdraw
 import schemdraw.elements as elm
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import netlist as NL  # noqa: E402
+
 OUT = os.path.join(ROOT, "images", "schematic.webp")
 
 INK = "#17242f"
 NET = "#8a1c1c"
-GREY = "#5b6672"
-schemdraw.config(unit=2.6, fontsize=13, lw=2.0, color=INK)
+GREY = "#7b8794"
+schemdraw.config(unit=2.4, fontsize=12, lw=1.8, color=INK)
 d = schemdraw.Drawing(show=False)
 
-RAILY = 0.0        # VPIP rail
-BASEY = -3.6       # transistor-base / MICOUT row
-GNDY = -7.4        # ground row
+# value strings shown on the drawing, keyed by reference (checked below)
+VAL = {
+    "R1": "330 Ω", "R2": "330 Ω", "RB2": "47 Ω", "RB3": "47 Ω",
+    "R3": "47 k", "R4": "680 k", "R6": "47 k", "R7": "680 k",
+    "R5": "5.6 k", "R9": "2.2 k", "R10": "6.8 k",
+    "CB2": "100 µF", "CB3": "100 µF", "C2": "1 µF", "C3": "1 µF",
+    "C1": "100 nF", "C4": "47 µF", "C5": "22 pF", "C6": "470 pF", "C7": "470 pF",
+    "D1": "8.2 V", "D2": "1N4148WS", "D3": "1N4148WS", "D4": "BAV99",
+    "Q2": "BC857C", "Q3": "BC857C",
+}
 
 
-def dot(p):
-    d.add(elm.Dot().at(p))
+def check_against_netlist():
+    def norm(s):
+        return (s.replace(" ", "").replace("Ω", "").replace("µ", "u")
+                .replace("F", "").replace("V", "").lower())
+    bad = []
+    for ref, shown in VAL.items():
+        want = NL.COMPONENTS[ref][0]
+        if norm(shown) != norm(want):
+            bad.append("%s: drawing says %r, netlist says %r" % (ref, shown, want))
+    missing = set(NL.COMPONENTS) - set(VAL) - {"J1", "MIC1"}
+    if bad or missing:
+        raise SystemExit("schematic out of date: %s %s" % (bad, sorted(missing)))
 
 
-def gnd():
-    d.add(elm.Ground())
+# ---- drawing helpers: elements are drawn bare and labelled explicitly, so a
+# ---- label can never land on a junction ------------------------------------
+def dot(p, color=INK):
+    d.add(elm.Dot().at(p).color(color))
 
 
-def txt(p, s, color=INK, size=13, halign="center"):
+def wire(*pts, color=INK):
+    for a, b in zip(pts, pts[1:]):
+        d.add(elm.Line().at(a).to(b).color(color))
+
+
+def gnd(p):
+    d.add(elm.Ground().at(p))
+
+
+def txt(p, s, color=INK, size=12, halign="center"):
     d.add(elm.Label().at(p).label(s, color=color, fontsize=size, halign=halign))
 
 
-def emitter_out(t, remit, cb, rb, phantom, nbname):
-    """rev-E low-Z output stage: the emitter node Qxe feeds the phantom pin two
-    ways -- Rx sets the DC operating current, while the CBx/RBx branch AC-couples
-    the low-impedance emitter to the pin (Zout 10k -> ~80 Ω, +21 dB level)."""
-    d.add(elm.Line().at(t.emitter).right().length(0.5))
-    ex, ey = t.emitter[0] + 0.5, t.emitter[1]
-    dot((ex, ey))
-    px = ex + 4.2
-    # DC feed: emitter resistor to the phantom pin
-    d.add(elm.Resistor().at((ex, ey)).right().length(2.6).label(remit, "top", ofst=0.15))
-    d.add(elm.Line().at((ex + 2.6, ey)).right().to((px, ey)))
-    dot((px, ey))
-    d.add(elm.Tag().at((px, ey)).right().label(phantom, color=NET))
-    # AC bypass: CBx -> NBx node -> RBx (series stopper), rejoining at the pin
-    by = ey - 1.9
-    d.add(elm.Line().at((ex, ey)).down().to((ex, by)))
-    d.add(elm.Capacitor().at((ex, by)).right().length(2.1).label(cb, "bottom", ofst=0.2))
-    dot((ex + 2.1, by))
-    txt((ex + 2.1, by - 0.55), nbname, color=NET, size=10)
-    d.add(elm.Resistor().at((ex + 2.1, by)).right().length(2.1).label(rb, "bottom", ofst=0.2))
-    d.add(elm.Line().at((px, by)).up().to((px, ey)))
+def part(kind, a, b, ref=None, side="left", color=INK, text=None, size=12, gap=0.5):
+    """Draw a two-terminal part from a to b and label it beside its middle.
+    side: left/right for vertical parts, top/bottom for horizontal ones."""
+    d.add(kind().at(a).to(b).color(color))
+    s = text if text is not None else ("%s\n%s" % (ref, VAL[ref]) if ref else None)
+    if not s:
+        return
+    mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    lines = s.count("\n") + 1
+    if side == "left":
+        txt((mx - gap, my - 0.16 * lines), s, color=color, size=size, halign="right")
+    elif side == "right":
+        txt((mx + gap, my - 0.16 * lines), s, color=color, size=size, halign="left")
+    elif side == "top":
+        txt((mx, my + gap + 0.2 + 0.2 * lines), s, color=color, size=size)
+    else:
+        txt((mx, my - gap - 0.42 * lines), s, color=color, size=size)
 
 
-def buffer(bx, rhi, rlo, qname, remit, phantom, sig, cb, rb, nbname):
-    """Common-collector PNP buffer: bias divider rhi/rlo from VPIP, emitter via
-    the rev-E CBx/RBx bypass network to a phantom pin, collector to GND.
-    sig(bx) draws the base input."""
-    dot((bx, BASEY)); dot((bx, RAILY))
-    d.add(elm.Resistor().at((bx, RAILY)).down().to((bx, BASEY)).label(rhi, "left", ofst=0.15))
-    d.add(elm.Resistor().at((bx, BASEY)).down().to((bx, GNDY)).label(rlo, "left", ofst=0.15))
-    gnd()
-    sig(bx)
-    d.add(elm.Line().at((bx, BASEY)).right().length(1.8))
-    t = elm.BjtPnp(circle=True).anchor("base")
+R, C, D, Z = elm.Resistor, elm.Capacitor, elm.Diode, elm.Zener
+
+# ---- vertical levels --------------------------------------------------------
+Y_PH = 10.2      # phantom rail inside the preamp
+Y_PIN = 7.6      # XLR pin terminals
+Y_T = 6.2        # pin-side rail of each output leg (T2 / T3)
+Y_E = 3.4        # emitter node
+Y_B = 2.0        # base / capsule-node row
+Y_G = -0.6       # ground return of the base-row parts
+Y_V = -2.8       # VRAW rail (collectors)
+Y_VG = -5.2      # ground of the supply parts
+
+
+def leg(xb, q, r_pin, r_gnd, r_e, cb, d_be, r_bo, c_rf, pin_no, pin_name, rail):
+    """One output leg.  xb is the x of the base-divider column.  Returns the
+    base node, the collector foot on the VRAW rail and the phantom-rail node."""
+    xq = xb + 2.0                    # transistor base terminal
+    # base divider: pin-side resistor down from the T rail, ground-side to GND
+    dot((xb, Y_T))
+    part(R, (xb, Y_T), (xb, Y_B), r_pin, "left")
+    dot((xb, Y_B))
+    part(R, (xb, Y_B), (xb, Y_G), r_gnd, "left")
+    gnd((xb, Y_G))
+    # transistor: emitter up to the emitter node, collector down to VRAW
+    wire((xb, Y_B), (xq, Y_B))
+    t = elm.BjtPnp(circle=True).at((xq, Y_B)).anchor("base")
     d.add(t)
-    txt((t.collector[0], BASEY + 1.9), qname, size=13)
-    d.add(elm.Line().at(t.collector).down().to((t.collector[0], GNDY)))
-    gnd()
-    emitter_out(t, remit, cb, rb, phantom, nbname)
+    xe = t.emitter[0]
+    txt((xe + 0.6, Y_B - 0.55), "%s\n%s" % (q, VAL[q]), size=12, halign="left")
+    wire(t.emitter, (xe, Y_E))
+    dot((xe, Y_E))
+    wire(t.collector, (xe, Y_V))
+    dot((xe, Y_V))
+    # emitter resistor and its bypass capacitor, both up to the T rail
+    part(R, (xe, Y_E), (xe, Y_T), r_e, "left", gap=0.45)
+    dot((xe, Y_T))
+    xc = xe + 2.2
+    wire((xe, Y_E), (xc, Y_E))
+    part(C, (xc, Y_E), (xc, Y_T), cb, "right")
+    dot((xc, Y_T))
+    # base-emitter protection diode: anode on the base, cathode on the emitter
+    xd = xb + 0.75
+    dot((xd, Y_B))
+    wire((xd, Y_B), (xd, Y_E))
+    part(D, (xd, Y_E), (xe, Y_E), text="%s  %s" % (d_be, VAL[d_be]), side="top", size=10, gap=-0.05)
+    # T rail, build-out resistor, RF shunt, XLR pin
+    wire((xb, Y_T), (xc, Y_T))
+    txt(((xb + xe) / 2.0, Y_T + 0.25), rail, color=NET, size=10)
+    xp = xc + 3.6
+    part(R, (xc, Y_T), (xp, Y_T), r_bo, "bottom", gap=0.2)
+    dot((xp, Y_T))
+    part(C, (xp, Y_T), (xp, Y_T - 2.7), c_rf, "right")
+    gnd((xp, Y_T - 2.7))
+    # the pin itself, and the preamp's phantom feed above it (grey = off-board)
+    wire((xp, Y_T), (xp, Y_PIN))
+    d.add(elm.Dot(open=True).at((xp, Y_PIN)))
+    txt((xp + 0.4, Y_PIN - 0.33), "XLR pin %s  (%s)" % (pin_no, pin_name), color=NET, size=12, halign="left")
+    txt((xp - 0.4, Y_PIN - 0.33), "≈ 28 V", color=GREY, size=10, halign="right")
+    part(R, (xp, Y_PIN), (xp, Y_PH), text="6.8 k", side="right", color=GREY, size=11)
+    dot((xp, Y_PH), GREY)
+    return (xb, Y_B), (xe, Y_V), (xp, Y_PH), xc
 
 
-VX, VY = -9.0, 3.0     # VREF node (regulator)
+# =============================================================================
+# capsule and its supply (left)
+# =============================================================================
+X_VP = 0.0       # VPIP riser
+X_MIC = 3.0      # capsule
+X_C5 = 4.9
+X_R10 = 6.6      # capsule load
+X_D4 = 8.3
 
-# ===========================================================================
-# XLR connector J1 (far left)  -- pin1 GND, pin2 P2 (hot), pin3 P3 (cold)
-# ===========================================================================
-JX = -15.5
-d += elm.Line().at((JX, 3.2)).to((JX, -1.4)).linewidth(2.4)          # connector body
-txt((JX - 0.3, 3.9), "J1", color=GREY, size=13, halign="right")
-txt((JX - 0.3, 3.1), "Neutrik", color=GREY, size=11, halign="right")
-txt((JX - 0.3, 2.5), "XLR3", color=GREY, size=11, halign="right")
-# pin 2 (P2, hot) -> tag (consumed far away at the hot buffer)
-d += elm.Dot().at((JX, 2.6))
-d += elm.Line().right().length(1.5).label("2", "top", fontsize=11)
-d += elm.Tag().label("P2", color=NET)
-# pin 3 (P3, cold) -> wired straight to R9, and up to Q1 collector via tags
-d += elm.Dot().at((JX, 0.9))
-d += elm.Line().right().length(1.5).label("3", "top", fontsize=11)
-d += elm.Line().at((JX + 1.5, 0.9)).right().to((VX - 3.2, 0.9))
-d += elm.Line().up().to((VX - 3.2, VY))
-dot((VX - 3.2, VY))
-d += elm.Dot().at((JX, -0.8))
-d += elm.Line().right().length(1.2).label("1", "bottom", fontsize=11)
-gnd()
+# capsule: drawn as a labelled two-terminal block (+ = output, - = case/ground)
+BOX_W, BOX_T, BOX_B = 0.75, Y_B - 0.55, Y_B - 2.05
+wire((X_MIC - BOX_W, BOX_T), (X_MIC + BOX_W, BOX_T), (X_MIC + BOX_W, BOX_B),
+     (X_MIC - BOX_W, BOX_B), (X_MIC - BOX_W, BOX_T))
+wire((X_MIC, Y_B), (X_MIC, BOX_T))
+wire((X_MIC, BOX_B), (X_MIC, Y_G))
+gnd((X_MIC, Y_G))
+txt((X_MIC, BOX_T - 0.5), "+", color=NET, size=14)
+txt((X_MIC, BOX_B + 0.3), "−", color=NET, size=14)
+txt((X_MIC - BOX_W - 0.25, (BOX_T + BOX_B) / 2.0 - 0.35), "MIC1\nAOM-5024\ncapsule", size=11, halign="right")
 
-# ===========================================================================
-# REFERENCE + REGULATOR -> VPIP   (well clear of J1)
-# ===========================================================================
-d += elm.Resistor().at((VX - 3.2, VY)).right().to((VX, VY)).label("R9\n47k")
-dot((VX, VY))
-txt((VX - 0.15, VY + 1.5), "VREF", color=NET, size=12)
-# D1 zener on a stub to the left; C4 straight down -- separated so labels clear
-d += elm.Line().at((VX, VY)).left().length(1.3)
-d += elm.Zener().down().label("D1\n8.2V", "left", ofst=0.15).reverse()
-gnd()
-d += elm.Capacitor().at((VX, VY)).down().label("C4\n47µF", "right", ofst=0.2)
-gnd()
-d += elm.Resistor().at((VX, VY)).right().label("R8\n1k")
-q1 = elm.BjtNpn(circle=True).anchor("base")
-d += q1
-txt((q1.collector[0] + 1.5, VY + 0.2), "Q1  MMBT3904", size=13, halign="left")
-d += elm.Line().at(q1.collector).up().length(1.9)
-d += elm.Tag().up().label("P3", color=NET)
-d += elm.Line().at(q1.emitter).down().to((q1.emitter[0], RAILY))
-RX0 = q1.emitter[0]
-dot((RX0, RAILY))
+# capsule node row
+wire((X_MIC, Y_B), (X_D4, Y_B))
+for x in (X_C5, X_R10, X_D4):
+    dot((x, Y_B))
+txt(((X_C5 + X_R10) / 2.0, Y_B + 0.25), "MICOUT", color=NET, size=10)
+part(C, (X_C5, Y_B), (X_C5, Y_G), "C5", "right", gap=0.45)
+gnd((X_C5, Y_G))
+# D4: clamp to GND (lower half) and to VPIP (upper half)
+part(D, (X_D4, Y_G), (X_D4, Y_B), text="D4 a\nBAV99", side="right", size=11, gap=0.45)
+gnd((X_D4, Y_G))
+part(D, (X_D4, Y_B), (X_D4, Y_T), text="D4 b", side="right", size=11, gap=0.45)
+# R10 from VPIP down to the capsule node
+part(R, (X_R10, Y_T), (X_R10, Y_B), "R10", "left")
+# VPIP: top-left rail, down the left edge to the filter
+wire((X_VP, Y_T), (X_D4, Y_T))
+dot((X_R10, Y_T))
+txt((X_VP + 2.4, Y_T + 0.25), "VPIP  ≈ 7.5 V", color=NET, size=11)
+wire((X_VP, Y_T), (X_VP, Y_V))
+dot((X_VP, Y_V))
+part(C, (X_VP, Y_V), (X_VP, Y_VG), "C4", "right")
+gnd((X_VP, Y_VG))
 
-# column x-positions
-CAPX1, CAPX2 = RX0 + 2.6, RX0 + 4.0     # C1, C5
-MX = RX0 + 7.0                           # capsule / MICOUT
-HBX = MX + 5.2                           # hot buffer divider
-CBX = HBX + 10.0                         # cold buffer divider (clears hot Qxe net)
-RX1 = CBX + 1.6
+# =============================================================================
+# the two output legs
+# =============================================================================
+X_HOT, X_COLD = 12.6, 27.0
+hot_b, hot_c, hot_ph, hot_xc = leg(X_HOT, "Q2", "R3", "R4", "R1", "CB2", "D2", "RB2", "C6", "2", "hot", "T2")
+cold_b, cold_c, cold_ph, cold_xc = leg(X_COLD, "Q3", "R6", "R7", "R2", "CB3", "D3", "RB3", "C7", "3", "cold", "T3")
 
-# ===========================================================================
-# VPIP rail (drawn bus) + bypass caps
-# ===========================================================================
-d += elm.Line().at((RX0, RAILY)).to((RX1, RAILY)).linewidth(3.2)
-d += elm.Vdd().at((RX0, RAILY)).label("VPIP", color=NET)
-for x, name in ((CAPX1, "C1\n22µF"), (CAPX2, "C5\n10µF")):
-    dot((x, RAILY))
-    d += elm.Capacitor().at((x, RAILY)).down().label(name, "left", ofst=0.2)
-    gnd()
+# hot base: driven by the capsule through C2
+part(C, (X_D4, Y_B), hot_b, "C2", "top", gap=0.3)
+# cold base: AC-grounded through C3 + R5 (R5 mirrors the capsule's impedance)
+xn = X_COLD - 3.2
+part(C, (xn, Y_B), cold_b, "C3", "top", gap=0.3)
+part(R, (xn, Y_B), (xn, Y_G), "R5", "left")
+gnd((xn, Y_G))
 
-# ===========================================================================
-# CAPSULE BIAS + HOT BUFFER  (MICOUT gets its own clear lane)
-# ===========================================================================
-dot((MX, RAILY))
-d += elm.Resistor().at((MX, RAILY)).down().to((MX, BASEY)).label("R10\n6.8k", "right", ofst=0.2)
-dot((MX, BASEY))
-txt((MX - 1.4, BASEY + 0.05), "MICOUT", color=NET, size=12, halign="right")
-d += elm.Mic().at((MX, BASEY)).down()
-gnd()
-txt((MX - 1.35, BASEY - 2.0), "MIC1", size=12, halign="right")
-txt((MX - 1.35, BASEY - 2.65), "AOM-5024", size=11, halign="right")
+# =============================================================================
+# VRAW: both collectors -> zener -> R9/C4 filter -> VPIP
+# =============================================================================
+X_D1, X_C1, X_R9 = 10.4, 8.0, 5.6
+wire((X_C1, Y_V), cold_c)
+txt(((hot_c[0] + cold_c[0]) / 2.0, Y_V + 0.25), "VRAW  8.2 V  (fed by both collectors)", color=NET, size=11)
+dot((X_D1, Y_V))
+part(Z, (X_D1, Y_VG), (X_D1, Y_V), "D1", "right", gap=0.55)
+gnd((X_D1, Y_VG))
+dot((X_C1, Y_V))
+part(C, (X_C1, Y_V), (X_C1, Y_VG), "C1", "right")
+gnd((X_C1, Y_VG))
+part(R, (X_C1, Y_V), (X_R9 - 2.4, Y_V), "R9", "top", gap=0.3)
+wire((X_R9 - 2.4, Y_V), (X_VP, Y_V))
 
-def hot_sig(bx):
-    d.add(elm.Capacitor().at((MX, BASEY)).right().to((bx, BASEY)).label("C2\n22µF", "top", ofst=0.2))
+# =============================================================================
+# preamp side (grey): the phantom supply, and XLR pin 1
+# =============================================================================
+wire(hot_ph, cold_ph, color=GREY)
+xm = (hot_ph[0] + cold_ph[0]) / 2.0
+dot((xm, Y_PH), GREY)
+d.add(elm.Line().at((xm, Y_PH)).up().length(0.6).color(GREY))
+txt((xm, Y_PH + 0.85), "+48 V phantom supply and feed resistors: inside the preamp, not on this board",
+    color=GREY, size=11)
+XP1 = cold_ph[0] + 5.2
+d.add(elm.Dot(open=True).at((XP1, Y_PIN)))
+txt((XP1 + 0.4, Y_PIN - 0.33), "XLR pin 1  (shield)", color=NET, size=12, halign="left")
+wire((XP1, Y_PIN), (XP1, Y_T - 0.2))
+gnd((XP1, Y_T - 0.2))
 
-buffer(HBX, "R3\n100k", "R4\n100k", "Q2  MMBT3906", "R1\n7.5k", "P2", hot_sig,
-       "CB2\n22µF", "RB2\n47Ω", "NB2")
+# operating-point notes
+txt((hot_xc + 0.45, Y_E - 0.75), "only ≈ 1 V sits across\nR1 and CB2", color=GREY, size=10, halign="left")
+txt((cold_xc + 0.45, Y_E - 0.75), "only ≈ 1 V sits across\nR2 and CB3", color=GREY, size=10, halign="left")
+txt((X_HOT - 0.35, Y_B - 0.5), "≈ 26 V", color=GREY, size=10, halign="right")
+txt((xn - 0.7, Y_G - 0.55), "R5 mirrors the capsule's\nsource impedance", color=GREY, size=10, halign="right")
 
-# ===========================================================================
-# COLD BUFFER (impedance match); C3 AC-grounds the base
-# ===========================================================================
-def cold_sig(bx):
-    d.add(elm.Line().at((bx, BASEY)).left().length(1.9))
-    d.add(elm.Capacitor().down().to((bx - 1.9, GNDY)).label("C3\n22µF", "left", ofst=0.2))
-    d.add(elm.Ground())
-
-buffer(CBX, "R6\n100k", "R7\n100k", "Q3  MMBT3906", "R2\n10k", "P3", cold_sig,
-       "CB3\n22µF", "RB3\n47Ω", "NB3")
-
-txt(((RX0 + RX1) / 2, GNDY - 1.5),
-    "P48 → 8 V PIP adapter   ·   impedance-balanced two-transistor buffer   ·   nets per netlist.py",
+txt(((X_VP + XP1) / 2.0 + 1.0, Y_VG - 1.6),
+    "P48 → 8 V PIP adapter, rev F   ·   impedance-balanced: pin 2 carries the audio, "
+    "pin 3 is an identical silent leg   ·   ≈ 2.9 mA per pin",
     color=GREY, size=12)
+
+check_against_netlist()
 
 # ---- save + rasterize ----
 SVG = os.path.splitext(OUT)[0] + ".svg"

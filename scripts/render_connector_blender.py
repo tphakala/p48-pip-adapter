@@ -54,16 +54,20 @@ bpy.context.view_layer.update()
 lo,hi=wb(board); d=Vector((-(lo.x+hi.x)/2,-(lo.y+hi.y)/2,-lo.z))
 for o in board: o.matrix_world=Matrix.Translation(d)@o.matrix_world
 bpy.context.view_layer.update()
-# board: X[-5.55,5.55], XLR edge Y=-16.2, top face z~0.8, bottom z~0, mid 0.4
-EDGE=-16.205
+# board is centred on the origin: the XLR edge is its low-Y end; top face z~0.8,
+# bottom z~0, mid 0.4
+lo,hi=wb(board)
+EDGE=lo.y
 # ---- pin insert: black insulator disc behind the board edge ----
 disc_c=(0,EDGE-2.5,0.4)  # centre; thickness 4 -> front face at EDGE-0.5 (touching board)
 cyl((0,EDGE-4.5,0.4),(0,EDGE-0.5,0.4),7.0,BLACK,64)          # insulator disc
 cyl((0,EDGE-4.7,0.4),(0,EDGE-4.4,0.4),8.2,BLACK,64)          # rear rim
 # ---- 3 gold pins straddling the board: 1&2 front(top), 3 back(bottom) ----
-PINS=[(-3.65,0.95),(3.97,0.95),(0.16,-0.15)]   # (x, z)  board pad positions
+# pin x offsets come from netlist.py via the PIN_X environment variable
+_px=[float(v) for v in os.environ.get("PIN_X","-3.81,3.81,0.0").split(",")]
+PINS=[(_px[0],0.95),(_px[1],0.95),(_px[2],-0.15)]   # (x, z)  board pad positions
 for (x,z) in PINS:
-    cyl((x,EDGE-8.5,z),(x,-9.0,z),1.2,GOLD,32)   # pin runs from free tip(-Y) onto the pad(+Y)
+    cyl((x,EDGE-8.5,z),(x,EDGE+5.4,z),1.2,GOLD,32)   # pin runs from free tip(-Y) 5 mm onto the pad(+Y)
     ball((x,EDGE-8.5,z),1.2,GOLD)                # rounded mating tip
 # ---- shadow catcher ----
 allm=[o for o in bpy.data.objects if o.type=='MESH']

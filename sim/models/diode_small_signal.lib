@@ -1,0 +1,8 @@
+* ---------------------------------------------------------------------------
+* Small-signal switching diode  -  1N4148-class
+* ---------------------------------------------------------------------------
+* Used for D2/D3 (1N4148WS, SOD-323) and for each half of D4 (BAV99, SOT-23).
+* These parts only conduct during power-on, power-off and fault transients, so
+* a generic 1N4148 parameter set is adequate; it is the common public model.
+* ---------------------------------------------------------------------------
+.model D1N4148 D(IS=2.52n RS=0.568 N=1.752 CJO=4p M=0.4 TT=20n BV=100 IBV=100u)

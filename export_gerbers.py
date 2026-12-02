@@ -5,7 +5,8 @@ shells out to kicad-cli); no KiCad GUI required:
 
     python export_gerbers.py
 
-Layers: F.Cu, In1.Cu (GND), In2.Cu (PWR), B.Cu, both silk, both mask, edge.
+Layers: F.Cu, In1.Cu (GND plane), In2.Cu (GND plane), B.Cu, both silk, both
+mask, edge.  Order as a 4-layer board, 0.8 mm finished thickness.
 """
 import os
 import shutil

@@ -1,0 +1,18 @@
+Designators,Qty,Value,Package,Specification,Function
+C1,1,100nF,0603,100 nF 16 V (or higher) X7R,VRAW bypass at the collectors
+C2 C3,2,1uF,0805,1 uF 50 V X7R 10 %,capsule to hot base coupling; cold base AC ground
+C4,1,47uF,1206,47 uF 16 V X5R 20 %,VPIP filter reservoir
+C5,1,22pF,0603,22 pF 50 V C0G,capsule node RF shunt and damping
+C6 C7,2,470pF,0603,"470 pF C0G 5 %, 50 V or higher",pin 2 RF shunt; pin 3 RF shunt
+CB2 CB3,2,100uF,1206,100 uF 6.3 V X5R 20 %,cold emitter bypass; hot emitter bypass
+D1,1,8.2V,SOD-323,"8.2 V zener, 5 %, >=200 mW (BZT52C8V2S / MM3Z8V2)",capsule supply clamp
+D2 D3,2,1N4148WS,SOD-323,1N4148WS switching diode,Q2 base-emitter protection; Q3 base-emitter protection
+D4,1,BAV99,SOT-23,BAV99 dual series diode,capsule node clamp (GND / VPIP)
+Q2 Q3,2,BC857C,SOT-23,"BC857C PNP, 45 V, hFE 420-800 (C group)",cold output follower; hot output follower
+R1 R2,2,330,0603,330 R 1 %,cold emitter resistor; hot emitter resistor
+R3 R6,2,47k,0603,47 k 1 %,"cold base divider, pin side; hot base divider, pin side"
+R4 R7,2,680k,0603,680 k 1 %,"cold base divider, ground side; hot base divider, ground side"
+R5,1,5.6k,0603,5.6 k 1 %,cold base source-impedance match
+R9,1,2.2k,0603,2.2 k 1 %,VRAW to VPIP filter
+R10,1,6.8k,0603,6.8 k 1 %,capsule load / bias
+RB2 RB3,2,47,0603,47 R 1 %,cold build-out (cable stability); hot build-out (cable stability)

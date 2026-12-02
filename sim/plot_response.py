@@ -5,12 +5,12 @@ Simulate and plot the adapter's frequency response, into the ultrasonic band.
 Like the assertion harness (run.ps1 / gen_deck.py) this derives everything from
 ../netlist.py -- the single source of truth -- so the figure can never drift
 from the board.  It reuses gen_deck's component cards and phantom-power harness,
-runs two AC sweeps (10 Hz .. 384 kHz -- the audio band plus the ultrasonic range
-up to the 192 kHz Nyquist of a 384 kHz sample rate, relevant to e.g. bat
-recording) in ngspice, and draws:
+runs AC sweeps (10 Hz .. 384 kHz -- the audio band plus the ultrasonic range up
+to the 192 kHz Nyquist of a 384 kHz sample rate, relevant to e.g. bat recording)
+in ngspice, and draws:
 
     1. differential voltage gain  (capsule output node -> P2-P3), dB
-    2. output impedance |Zout| at pin 2 (adapter source impedance), ohm
+    2. source impedance |Z| of BOTH output legs (pin 2 hot, pin 3 cold), ohm
 
 Output: ../images/frequency_response.webp  (referenced from README.md).
 
@@ -42,6 +42,7 @@ GRID      = "#e1e0d9"
 AXIS      = "#c3c2b7"
 GAIN_C    = "#2a78d6"   # slot 1 blue
 ZOUT_C    = "#4a3aa7"   # slot 5 violet (CVD-distinct from blue on light)
+ZCOLD_C   = "#b0452f"   # warm contrast for the second leg (dashed as well)
 BAND_FILL = "#f0efec"   # neutral wash for the audio band
 
 
@@ -64,11 +65,9 @@ def ngspice_exe():
 
 
 def build_deck():
-    """Circuit + harness from netlist.py, plus a two-sweep .control block."""
+    """Circuit + harness from netlist.py, plus a three-sweep .control block."""
     body = [
-        ".include models/zener_bzx84c8v2.lib",
-        ".include models/bjt_mmbt390x.lib",
-        ".include models/jfet_j201.lib",
+        *G.include_cards(),
         "* ---- circuit (generated from netlist.py via gen_deck) ----",
         *G.component_cards(),
         "",
@@ -81,17 +80,29 @@ set numdgt=7
 ac dec 80 {FMIN:g} {FMAX:g}
 let gmag = db((v(P2)-v(P3))/v(MICOUT))
 wrdata _gain.data gmag
-* 2. output impedance at pin 2: isolate the adapter's own source Z (as test 2
-*    of the assertion harness) -- open the phantom feed, preamp shunt and cable
-*    cap off P2, hold Q2's DC bias with a current source, inject 1 A AC into P2.
-alter RF2   = 1e12
-alter RINP  = 1e12
-alter CCB2  = 1e-15
-alter IBIAS dc = 2.59m
-alter IZT   ac = 1
+* 2. source impedance of each leg (as test 2 of the assertion harness): open the
+*    phantom feeds, preamp load and cable capacitance, hold each leg's DC current
+*    with a current source, silence the capsule drive, inject 1 A AC into a pin.
+op
+let irf2 = (v(vph)-v(P2))/6810
+let irf3 = (v(vph)-v(P3))/6810
+alter RF2  = 1e12
+alter RF3  = 1e12
+alter RINP = 1e12
+alter CCB2 = 1e-15
+alter CCB3 = 1e-15
+alter IB2 dc = $&irf2
+alter IB3 dc = $&irf3
+alter VSIG ac = 0
+alter IZT2 ac = 1
 ac dec 80 {FMIN:g} {FMAX:g}
-let zmag = vm(P2)
-wrdata _zout.data zmag
+let zhot = vm(P2)
+wrdata _zhot.data zhot
+alter IZT2 ac = 0
+alter IZT3 ac = 1
+ac dec 80 {FMIN:g} {FMAX:g}
+let zcold = vm(P3)
+wrdata _zcold.data zcold
 .endc
 .end
 """
@@ -126,8 +137,7 @@ def _at(xs, ys, f):
 def _corner(xs, ys, mid, side):
     """Frequency where gain first falls to mid-3 dB scanning out from 1 kHz.
 
-    Returns None if the band edge is outside the swept range (e.g. the LF
-    corner sits below FMIN, as it does with the CB2/CB3 bypass).
+    Returns None if the band edge is outside the swept range.
     """
     import math
     tgt = mid - 3.0
@@ -155,10 +165,12 @@ def main():
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     fg, gain = read_xy(os.path.join(HERE, "_gain.data"))
-    fz, zout = read_xy(os.path.join(HERE, "_zout.data"))
+    fz, zhot = read_xy(os.path.join(HERE, "_zhot.data"))
+    fc, zcold = read_xy(os.path.join(HERE, "_zcold.data"))
 
     mid_gain = _at(fg, gain, 1000.0)
-    mid_zout = _at(fz, zout, 1000.0)
+    mid_zhot = _at(fz, zhot, 1000.0)
+    mid_zcold = _at(fc, zcold, 1000.0)
     f_lo = _corner(fg, gain, mid_gain, "lo")
     f_hi = _corner(fg, gain, mid_gain, "hi")
 
@@ -201,33 +213,39 @@ def main():
     ax1.plot(fg, gain, color=GAIN_C, lw=2.2, solid_capstyle="round")
     ax1.axhline(mid_gain, color=MUTED, lw=0.8, ls=(0, (2, 3)))
     ax1.set_ylabel("differential gain  (dB)", color=INK2)
-    ax1.set_ylim(min(gain) - 1.5, max(2.0, max(gain) + 1.5))
-    ax1.set_title("Simulated frequency response: P48 → 8 V PIP adapter",
-                  color=INK, fontsize=13, fontweight="bold", loc="left", pad=10)
+    ax1.set_ylim(mid_gain - 3.0, mid_gain + 2.0)
+    ax1.set_title("Simulated frequency response: P48 → 8 V PIP adapter (rev F)",
+                  color=INK, fontsize=13, fontweight="bold", loc="left", pad=22)
     ax1.annotate(f"{mid_gain:+.2f} dB midband  (near-unity buffer)",
-                 xy=(1000, mid_gain), xytext=(2600, mid_gain + 1.15),
+                 xy=(1000, mid_gain), xytext=(2600, mid_gain + 0.75),
                  color=GAIN_C, fontsize=10, fontweight="bold", ha="left")
     top_droop = mid_gain - gain[-1]
-    ax1.annotate(f"circuit flat into the ultrasonic\n(−{top_droop:.1f} dB at "
-                 f"{FMAX/1e3:.0f} kHz, usable for bat calls)",
-                 xy=(fg[-1], gain[-1]), xytext=(6.0e3, gain[-1] - 2.0),
+    ax1.annotate(f"−{top_droop:.1f} dB at {FMAX/1e3:.0f} kHz\n"
+                 "(source impedance into the 30 m cable model)",
+                 xy=(fg[-1], gain[-1]), xytext=(9.0e3, mid_gain - 2.1),
                  color=INK2, fontsize=9, va="center", ha="left",
                  arrowprops=dict(arrowstyle="-", color=MUTED, lw=0.8))
-    # the LF −3 dB corner is intentionally below the swept range (CB2/CB3 bypass)
-    ax1.annotate("gentle sub-50 Hz roll-off\n(CB2/CB3 emitter bypass)",
-                 xy=(22, _at(fg, gain, 22)), xytext=(10.5, min(gain) + 0.3),
-                 color=INK2, fontsize=9, va="bottom", ha="left",
+    lo_droop = mid_gain - _at(fg, gain, 20.0)
+    ax1.annotate(f"flat through the bass\n({lo_droop:+.2f} dB at 20 Hz)".replace("+-", "−").replace("+", "−"),
+                 xy=(20, _at(fg, gain, 20)), xytext=(11.5, mid_gain - 2.1),
+                 color=INK2, fontsize=9, va="center", ha="left",
                  arrowprops=dict(arrowstyle="->", color=MUTED, lw=0.9))
 
-    # panel 2: output impedance
-    ax2.plot(fz, zout, color=ZOUT_C, lw=2.2, solid_capstyle="round")
+    # panel 2: source impedance of both legs
+    ax2.plot(fz, zhot, color=ZOUT_C, lw=2.2, solid_capstyle="round",
+             label="pin 2 (hot)")
+    ax2.plot(fc, zcold, color=ZCOLD_C, lw=1.6, ls=(0, (5, 3)),
+             label="pin 3 (cold)")
     ax2.set_yscale("log")
-    ax2.set_ylabel("output impedance  |Z|  (Ω)", color=INK2)
-    ax2.set_ylim(40, 2000)
+    ax2.set_ylabel("source impedance  |Z|  (Ω)", color=INK2)
+    ax2.set_ylim(30, 400)
     ax2.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:g}"))
-    ax2.annotate(f"{mid_zout:.0f} Ω in-band",
-                 xy=(1000, mid_zout), xytext=(1400, mid_zout * 1.7),
+    ax2.yaxis.set_minor_formatter(FuncFormatter(
+        lambda y, _: f"{y:g}" if y in (50, 200) else ""))
+    ax2.annotate(f"{mid_zhot:.0f} Ω hot / {mid_zcold:.0f} Ω cold in-band",
+                 xy=(1000, mid_zhot), xytext=(700, mid_zhot * 1.9),
                  color=ZOUT_C, fontsize=10, fontweight="bold")
+    ax2.legend(loc="upper right", frameon=False, fontsize=9, labelcolor=INK2)
     ax2.set_xlabel("frequency", color=INK2)
     ax2.xaxis.set_major_locator(LogLocator(base=10))
     ax2.xaxis.set_major_formatter(FuncFormatter(fmt_hz))
@@ -237,20 +255,20 @@ def main():
     ax1.annotate("audio band  (20 Hz – 20 kHz)",
                  xy=(band_c, 1.004), xycoords=("data", "axes fraction"),
                  ha="center", va="bottom", color=MUTED, fontsize=9)
-    ax1.text(1.05e5, ax1.get_ylim()[1] - 0.55, "ultrasonic", color=MUTED,
+    ax1.text(1.05e5, ax1.get_ylim()[1] - 0.25, "ultrasonic", color=MUTED,
              fontsize=9, style="italic", ha="center", va="top")
 
     fig.text(0.10, 0.036,
-             "ngspice AC sweep of the rev-E netlist (single source of truth).  "
+             "ngspice AC sweep of the rev F netlist (single source of truth).  "
              "Gain: differential output (pins 2–3) referred to the capsule "
              "output node.",
              color=MUTED, fontsize=8, ha="left", va="bottom")
     fig.text(0.10, 0.013,
-             "|Z|: adapter source impedance at pin 2.  The sub-50 Hz roll-off is "
-             "the CB2/CB3 emitter bypass (intended for this use case).",
+             "|Z|: each leg's own source impedance at its XLR pin.  The two legs "
+             "track each other, which is what gives common-mode rejection.",
              color=MUTED, fontsize=8, ha="left", va="bottom")
 
-    fig.subplots_adjust(left=0.1, right=0.975, top=0.9, bottom=0.145)
+    fig.subplots_adjust(left=0.1, right=0.975, top=0.885, bottom=0.145)
 
     tmp_png = os.path.join(HERE, "_response.png")
     fig.savefig(tmp_png)
@@ -262,16 +280,18 @@ def main():
     Image.open(tmp_png).convert("RGB").save(
         OUT_IMG, "WEBP", quality=90, method=6)
 
-    for f in ("_resp.cir", "_gain.data", "_zout.data", "_response.png"):
+    for f in ("_resp.cir", "_gain.data", "_zhot.data", "_zcold.data", "_response.png"):
         p = os.path.join(HERE, f)
         if os.path.exists(p):
             os.remove(p)
 
-    print(f"midband gain = {mid_gain:+.2f} dB | in-band Zout = {mid_zout:.0f} ohm")
-    lo_txt = f"{f_lo:.1f} Hz" if f_lo else "< 10 Hz (below sweep, by design)"
-    print(f"LF -3 dB corner = {lo_txt}")
-    print(f"droop at {FMAX/1e3:.0f} kHz = -{mid_gain - gain[-1]:.2f} dB "
-          f"(HF -3 dB corner is beyond the plotted range)")
+    print(f"midband gain = {mid_gain:+.2f} dB | in-band Z: hot {mid_zhot:.0f} ohm, "
+          f"cold {mid_zcold:.0f} ohm")
+    lo_txt = f"{f_lo:.1f} Hz" if f_lo else "< 10 Hz (below the sweep)"
+    hi_txt = f"{f_hi/1e3:.0f} kHz" if f_hi else "beyond the plotted range"
+    print(f"LF -3 dB corner = {lo_txt} | HF -3 dB corner = {hi_txt}")
+    print(f"gain at 20 Hz = {_at(fg, gain, 20.0) - mid_gain:+.2f} dB re midband | "
+          f"droop at {FMAX/1e3:.0f} kHz = -{mid_gain - gain[-1]:.2f} dB")
     print(f"wrote {os.path.relpath(OUT_IMG, HERE)}")
 
 

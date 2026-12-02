@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import uuid
 
 import pcbnew
 
@@ -96,6 +97,18 @@ def import_ses(board, ses_path):
     existing_vias = [(v.GetPosition().x, v.GetPosition().y)
                      for v in board.GetTracks() if isinstance(v, pcbnew.PCB_VIA)]
 
+    # pre-placed tracks (GND fan-out stubs, pin-1 ties) are re-listed in the SES
+    # as part of the complete wiring; skip those so they are not doubled.
+    def _key(layer, a, b):
+        q = lambda p: (int(round(p[0] / 1000.0)), int(round(p[1] / 1000.0)))
+        return (layer,) + tuple(sorted((q(a), q(b))))
+
+    existing_tracks = set()
+    for t in board.GetTracks():
+        if not isinstance(t, pcbnew.PCB_VIA):
+            existing_tracks.add(_key(t.GetLayer(), (t.GetStart().x, t.GetStart().y),
+                                     (t.GetEnd().x, t.GetEnd().y)))
+
     n_tracks = n_vias = 0
     for net in _find(netout, "net"):
         name = net[1]
@@ -108,6 +121,10 @@ def import_ses(board, ses_path):
             pts = [(X(coords[k]), Y(coords[k + 1]))
                    for k in range(0, len(coords), 2)]
             for a, b in zip(pts, pts[1:]):
+                k = _key(layer, a, b)
+                if k in existing_tracks:
+                    continue
+                existing_tracks.add(k)
                 t = pcbnew.PCB_TRACK(board)
                 t.SetStart(pcbnew.VECTOR2I(*a))
                 t.SetEnd(pcbnew.VECTOR2I(*b))
@@ -187,6 +204,12 @@ def add_outer_pours(board):
 # freerouting                                                                  #
 # --------------------------------------------------------------------------- #
 def force_headless_config():
+    """Make Freerouting start headless and stay offline.
+
+    Freerouting 2.x crashes at start-up when its config has no profile id
+    (which is the case for a config it has never opened with the GUI), so a
+    random one is supplied.  Telemetry and analytics are switched off: routing
+    this board needs no network access."""
     try:
         cfg = json.load(open(FR_CFG))
     except (OSError, ValueError):
@@ -194,6 +217,12 @@ def force_headless_config():
     cfg.setdefault("gui", {})
     cfg["gui"]["enabled"] = False
     cfg["gui"]["dialog_confirmation_timeout"] = 0
+    profile = cfg.setdefault("profile", {})
+    if not profile.get("id"):
+        profile["id"] = str(uuid.uuid4())
+    profile["allow_telemetry"] = False
+    profile["allow_contact"] = False
+    cfg.setdefault("usage_and_diagnostic_data", {})["disable_analytics"] = True
     os.makedirs(os.path.dirname(FR_CFG), exist_ok=True)
     json.dump(cfg, open(FR_CFG, "w"), indent=2)
 

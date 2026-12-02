@@ -31,7 +31,7 @@ BG = (235, 235, 237)  # light-grey studio backdrop (~0.92)
 
 # name -> extra kicad-cli render args
 VIEWS = {
-    "board_hero": ["--perspective", "--rotate", "-30,0,-22"],
+    "board_hero": ["--perspective", "--rotate", "-30,0,-22", "--zoom", "0.82"],
     "board_top": ["--side", "top"],
     "board_bottom": ["--side", "bottom"],
 }

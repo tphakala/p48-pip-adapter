@@ -7,12 +7,14 @@ Runs under KiCad's bundled Python (pcbnew), no GUI required:
 
 Produces p48_pip_adapter.kicad_pcb from the single source of truth in
 netlist.py: standard + custom footprints, real nets, a 4-layer stackup, the
-11.1 x 25 mm Edge.Cuts outline and a parametric, collision-checked placement.
+Edge.Cuts outline, a row-based placement with no courtyard overlaps, the
+silkscreen legends (capsule polarity, XLR pin numbers, revision) and the
+keep-clear rings around the hand-soldered XLR pads.
 
 ASSEMBLY CONSTRAINT: every component sits on the TOP (F.Cu) side.  The SMD
-parts are placed on F.Cu and never flipped; the XLR solder cups and the
-capsule are through-hole (inserted from the top).  Inner/bottom copper is used
-for routing only.
+parts are placed on F.Cu and never flipped; the capsule leads are through-hole.
+The XLR pins solder to long face pads: pins 1 and 2 on the front, pin 3 on the
+back.  Inner copper is ground plane only; the back carries a few routes.
 """
 import json
 import math
@@ -116,14 +118,16 @@ def _overlaps(table, place, margin):
 
 
 def check_placement(place):
-    """Hard-fail on any PAD-copper overlap (a real short); report courtyard
-    overlaps (assembly keep-outs) as informational only."""
+    """Hard-fail on any pad-copper overlap (a real short), on any part outside
+    the board, and on any courtyard overlap (the rev F placement has none)."""
     boxes, pad_bad = _overlaps(NL.PAD_EXTENT, place, margin=0.125)
     oob = [r for r, (x0, y0, x1, y1) in boxes.items()
            if x0 < 0 or y0 < 0 or x1 > NL.BOARD_W or y1 > NL.BOARD_L]
     if pad_bad or oob:
         raise SystemExit("PAD OVERLAP %s / OUT-OF-BOARD %s" % (pad_bad, oob))
     _, court_bad = _overlaps(NL.COURTYARD, place, margin=0.0)
+    if court_bad:
+        raise SystemExit("COURTYARD OVERLAP %s" % (court_bad,))
     return court_bad
 
 
@@ -154,6 +158,160 @@ def add_edge_keepout(board):
         for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]:
             op.Append(V(x, y))
         board.Add(z)
+
+
+# --------------------------------------------------------------------------- #
+# XLR pad keep-clear rings                                                     #
+# The XLR pins are hand-soldered onto 2 x 8 mm face pads with a generous       #
+# fillet.  A C-shaped rule area around each pad keeps every track and via      #
+# XLR_KEEPOUT away from the pad copper on the pad's own layer, so a fat joint  #
+# cannot bridge onto a neighbouring net.  The opening faces the components and #
+# is just wide enough for the pad's own escape track.  Ground pour is still    #
+# allowed inside the ring (it keeps the normal zone clearance to the pad).     #
+# --------------------------------------------------------------------------- #
+XLR_ESCAPE_HALF = 0.5       # half-width of the escape opening in each ring
+
+
+def xlr_pad_boxes(place):
+    """pad number -> (x0, y0, x1, y1, side) in board mm."""
+    jx, jy, _ = place["J1"]
+    w, h = NL.XLR_PAD
+    out = {}
+    for num, (dx, dy, side) in NL.XLR_FACE_PADS.items():
+        cx, cy = jx + dx, jy + dy
+        out[num] = (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0, side)
+    return out
+
+
+def _rule_strip(board, layer, x0, y0, x1, y1):
+    if x1 - x0 < 1e-6 or y1 - y0 < 1e-6:
+        return
+    z = pcbnew.ZONE(board)
+    z.SetIsRuleArea(True)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowZoneFills(False)
+    ls = pcbnew.LSET()
+    ls.AddLayer(layer)
+    z.SetLayerSet(ls)
+    op = z.Outline()
+    op.NewOutline()
+    for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]:
+        op.Append(V(x, y))
+    board.Add(z)
+
+
+def add_xlr_keepouts(board, place):
+    """Strips of rule area around each XLR pad on the pad's own layer.  Pads 2
+    and 3 get a full ring with a narrow opening at the component end for their
+    own escape track.  The pin-1 (GND) pad is left open on its inner side, where
+    it is tied to the GND fence vias instead."""
+    k, e = NL.XLR_KEEPOUT, XLR_ESCAPE_HALF
+    for num, (x0, y0, x1, y1, side) in xlr_pad_boxes(place).items():
+        layer = pcbnew.F_Cu if side == "F" else pcbnew.B_Cu
+        xc = (x0 + x1) / 2.0
+        L, R, T = max(x0 - k, 0.0), min(x1 + k, NL.BOARD_W), y0 - k
+        B = min(y1 + k, NL.BOARD_L)
+        _rule_strip(board, layer, L, T, xc - e, y0)          # top, left of the opening
+        _rule_strip(board, layer, xc + e, T, R, y0)          # top, right of the opening
+        _rule_strip(board, layer, L, y0, x0, y1)             # left side
+        if num != "1":
+            _rule_strip(board, layer, x1, y0, R, y1)         # right side
+        _rule_strip(board, layer, L, y1, R, B)               # connector end
+
+
+def xlr_fence_sites(place):
+    """GND via columns in the two channels between the XLR pads.  They tie the
+    pin-1 pad straight into the inner planes and screen the hot and cold pads
+    from each other; each via sits just outside the neighbouring keep-clear
+    rings."""
+    boxes = xlr_pad_boxes(place)
+    x_left = (boxes["1"][2] + boxes["3"][0]) / 2.0
+    x_right = (boxes["3"][2] + boxes["2"][0]) / 2.0
+    y0, y1 = boxes["1"][1] + 0.6, NL.BOARD_L - 1.0
+    sites, y = [], y0
+    while y <= y1 + 1e-9:
+        sites += [(round(x_left, 3), round(y, 3)), (round(x_right, 3), round(y, 3))]
+        y += 1.5
+    return sites
+
+
+def add_pin1_ties(board, net, place):
+    """Short F.Cu tracks from the pin-1 (GND) pad to each via of the adjacent
+    fence column, so the cable shield reaches the inner planes through copper
+    that does not depend on how the pour happens to fill."""
+    x0, y0, x1, y1, _side = xlr_pad_boxes(place)["1"]
+    x_left = (x1 + xlr_pad_boxes(place)["3"][0]) / 2.0
+    n = 0
+    for (vx, vy) in xlr_fence_sites(place):
+        if abs(vx - x_left) > 1e-3:
+            continue
+        t = pcbnew.PCB_TRACK(board)
+        t.SetStart(V(x1 - 0.5, vy))
+        t.SetEnd(V(vx, vy))
+        t.SetWidth(MM(0.3))
+        t.SetLayer(pcbnew.F_Cu)
+        t.SetNet(net)
+        board.Add(t)
+        n += 1
+    return n
+
+
+# --------------------------------------------------------------------------- #
+# silkscreen legends                                                           #
+# Capsule polarity is drawn as line glyphs on BOTH faces (the leads can be     #
+# soldered from either side); XLR pin numbers sit on the face their pad is on. #
+# --------------------------------------------------------------------------- #
+SILK_LINE = 0.2
+
+
+def _silk_seg(board, layer, a, b):
+    seg = pcbnew.PCB_SHAPE(board)
+    seg.SetShape(pcbnew.SHAPE_T_SEGMENT)
+    seg.SetStart(V(*a))
+    seg.SetEnd(V(*b))
+    seg.SetLayer(layer)
+    seg.SetWidth(MM(SILK_LINE))
+    board.Add(seg)
+
+
+def legend_boxes():
+    """Axis-aligned boxes (x0, y0, x1, y1) that pre-placed GND vias must avoid:
+    every silkscreen legend, and the approach lane above each XLR pad through
+    which that pad's own track has to arrive."""
+    boxes = []
+    for (x0, y0, x1, _y1, _side) in xlr_pad_boxes(NL.placement()).values():
+        boxes.append((x0 - 0.2, y0 - NL.XLR_ESCAPE, x1 + 0.2, y0))
+    for _sign, x, y in NL.SILK_POLARITY:
+        boxes.append((x - 0.8, y - 0.8, x + 0.8, y + 0.8))
+    for text, x, y, _side, height, rot in NL.SILK_TEXT:
+        w, h = len(text) * height * 0.95 + 0.4, height + 0.5
+        if rot % 180:
+            w, h = h, w
+        boxes.append((x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0))
+    return boxes
+
+
+def add_silkscreen(board):
+    arm = 0.55
+    for sign, x, y in NL.SILK_POLARITY:
+        for layer in (pcbnew.F_SilkS, pcbnew.B_SilkS):
+            _silk_seg(board, layer, (x - arm, y), (x + arm, y))
+            if sign == "+":
+                _silk_seg(board, layer, (x, y - arm), (x, y + arm))
+    for text, x, y, side, height, rot in NL.SILK_TEXT:
+        t = pcbnew.PCB_TEXT(board)
+        t.SetText(text)
+        t.SetLayer(pcbnew.F_SilkS if side == "F" else pcbnew.B_SilkS)
+        t.SetTextSize(pcbnew.VECTOR2I(MM(height), MM(height)))
+        t.SetTextThickness(MM(0.15))
+        t.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
+        t.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
+        t.SetPosition(V(x, y))
+        t.SetTextAngleDegrees(rot)
+        if side == "B":
+            t.SetMirrored(True)
+        board.Add(t)
 
 
 # --------------------------------------------------------------------------- #
@@ -195,7 +353,7 @@ def ground_via_sites(place):
     corridor open, so the stitch grid lands there, tying the planes together."""
     half = 0.3 + EDGE_RULE / 2.0        # 0.6 mm via radius + a clearance margin
     W, L = NL.BOARD_W, NL.BOARD_L
-    obstacles = [_aabb(NL.PAD_EXTENT, r, *p) for r, p in place.items()]
+    obstacles = [_aabb(NL.PAD_EXTENT, r, *p) for r, p in place.items()] + legend_boxes()
     sites = []
     y = 3.5
     while y <= L - 3.5 + 1e-9:
@@ -227,7 +385,7 @@ def _add_via(board, net, x, y):
 
 def add_stitching_vias(board, net, place):
     n = 0
-    for (x, y) in ground_via_sites(place):
+    for (x, y) in ground_via_sites(place) + xlr_fence_sites(place):
         _add_via(board, net, x, y)
         n += 1
     return n
@@ -238,60 +396,132 @@ def _via_positions_mm(board):
             for v in board.GetTracks() if isinstance(v, pcbnew.PCB_VIA)]
 
 
+FANOUT_TRACK = 0.25      # stub track width (mm)
+FANOUT_MARGIN = 0.20     # copper-to-copper margin kept from other pads (mm)
+
+
+def _pad_rects(fps):
+    """(ref, pad, x0, y0, x1, y1) in mm for every pad on the board."""
+    out = []
+    for ref, fp in fps.items():
+        for p in fp.Pads():
+            bb = p.GetBoundingBox()
+            out.append((ref, p, pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()),
+                        pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom())))
+    return out
+
+
+def _dist_point_rect(x, y, x0, y0, x1, y1):
+    dx = max(x0 - x, 0.0, x - x1)
+    dy = max(y0 - y, 0.0, y - y1)
+    return math.hypot(dx, dy)
+
+
+def _segment_clear(ax, ay, bx, by, rects, margin):
+    n = max(2, int(math.hypot(bx - ax, by - ay) / 0.05) + 1)
+    for i in range(n + 1):
+        t = i / float(n)
+        x, y = ax + (bx - ax) * t, ay + (by - ay) * t
+        if any(_dist_point_rect(x, y, *r) < margin for r in rects):
+            return False
+    return True
+
+
 def add_gnd_pad_fanout(board, net, fps, place):
-    """Drop a GND via right beside every GND SMD pad so it reaches the In1/In2
-    planes directly.  GND connectivity then no longer depends on the F.Cu/B.Cu
-    pour being one contiguous piece, and Freerouting is freed from routing GND
-    at all.  THT / large connector pads already span every layer, so skip them.
-    A ring search picks the nearest pad-clear, edge-clear, via-clear spot."""
-    half = 0.3 + EDGE_RULE / 2.0
+    """Tie EVERY GND SMD pad to the In1/In2 planes with its own via and a short
+    stub track.  GND connectivity then never depends on the outer pours being
+    one contiguous piece (they are not, once signals are routed), and
+    Freerouting has no GND left to route.
+
+    For each pad the nearest usable spot is chosen: an existing GND via within
+    reach, else a new via on a ring search.  A spot is usable only if the via
+    and the straight stub both clear every non-GND pad, the board edge, the
+    XLR keep-clear zone and the silkscreen legends."""
+    half = 0.3
     W, L = NL.BOARD_W, NL.BOARD_L
-    obstacles = [_aabb(NL.PAD_EXTENT, r, *p) for r, p in place.items()]
+    rects = _pad_rects(fps)
+    foreign = [(x0, y0, x1, y1) for (_r, p, x0, y0, x1, y1) in rects
+               if p.GetNetname() != "GND"]
+    allpads = [(x0, y0, x1, y1) for (_r, _p, x0, y0, x1, y1) in rects]
+    legends = legend_boxes()
+    xlr_top = min(b[1] for b in xlr_pad_boxes(place).values()) - NL.XLR_KEEPOUT
     vias = _via_positions_mm(board)
-    placed = 0
+    stub_margin = FANOUT_TRACK / 2.0 + FANOUT_MARGIN
+    placed = reused = 0
+    failed = []
+
+    def spot_ok(x, y, new):
+        if not (EDGE_KEEPOUT + half + EDGE_RULE <= x <= W - EDGE_KEEPOUT - half - EDGE_RULE and
+                EDGE_KEEPOUT + half + EDGE_RULE <= y <= xlr_top - half):
+            return False
+        if any(lx0 <= x <= lx1 and ly0 <= y <= ly1 for (lx0, ly0, lx1, ly1) in legends):
+            return False
+        if new:
+            if any(_dist_point_rect(x, y, *r) < half + FANOUT_MARGIN for r in allpads):
+                return False
+            if any(math.hypot(x - ex, y - ey) < 0.75 for ex, ey in vias):
+                return False
+        return True
+
     for ref, padnum in NL.NETS["GND"]:
         if ref in ("J1", "MIC1"):
             continue
         fp = fps.get(ref)
         pad = fp.FindPadByNumber(padnum) if fp else None
         if pad is None:
-            continue                       # missing footprint/pad -> skip, no crash
+            raise SystemExit("GND pad %s.%s not found" % (ref, padnum))
         px, py = pcbnew.ToMM(pad.GetPosition().x), pcbnew.ToMM(pad.GetPosition().y)
-        if any(math.hypot(px - ex, py - ey) < 1.2 for ex, ey in vias):
-            continue                       # a stitch via already serves this pad
-        spot = None
-        for rad in (0.7, 0.95, 1.2, 1.5, 1.8):
-            for k in range(12):
-                ang = k * math.pi / 6.0
-                x, y = px + rad * math.cos(ang), py + rad * math.sin(ang)
-                if not (EDGE_KEEPOUT + half <= x <= W - EDGE_KEEPOUT - half and
-                        EDGE_KEEPOUT + half <= y <= L - EDGE_KEEPOUT - half):
-                    continue
-                vx0, vy0, vx1, vy1 = x - half, y - half, x + half, y + half
-                if any(math.hypot(x - ex, y - ey) < 0.7 for ex, ey in vias):
-                    continue
-                if all(not (vx0 < bx1 and bx0 < vx1 and vy0 < by1 and by0 < vy1)
-                       for (bx0, by0, bx1, by1) in obstacles):
-                    spot = (x, y)
-                    break
-            if spot:
+        choice = None
+        # 1. reuse an existing GND via if a clear straight stub reaches it
+        for ex, ey in sorted(vias, key=lambda v: math.hypot(v[0] - px, v[1] - py)):
+            d = math.hypot(ex - px, ey - py)
+            if d > 1.6:
                 break
-        if spot:
-            _add_via(board, net, *spot)
-            vias.append(spot)
+            if spot_ok(ex, ey, False) and _segment_clear(px, py, ex, ey, foreign, stub_margin):
+                choice = (ex, ey, False)
+                break
+        # 2. otherwise drop a new via at the nearest usable spot
+        if choice is None:
+            for rad in (0.75, 0.9, 1.05, 1.2, 1.4, 1.6, 1.8, 2.1):
+                for k in range(24):
+                    ang = k * math.pi / 12.0
+                    x, y = px + rad * math.cos(ang), py + rad * math.sin(ang)
+                    if spot_ok(x, y, True) and _segment_clear(px, py, x, y, foreign, stub_margin):
+                        choice = (round(x, 3), round(y, 3), True)
+                        break
+                if choice:
+                    break
+        if choice is None:
+            failed.append("%s.%s" % (ref, padnum))
+            continue
+        vx, vy, new = choice
+        if new:
+            _add_via(board, net, vx, vy)
+            vias.append((vx, vy))
             placed += 1
-    return placed
+        else:
+            reused += 1
+        t = pcbnew.PCB_TRACK(board)
+        t.SetStart(V(px, py))
+        t.SetEnd(V(vx, vy))
+        t.SetWidth(MM(FANOUT_TRACK))
+        t.SetLayer(pcbnew.F_Cu)
+        t.SetNet(net)
+        board.Add(t)
+    if failed:
+        raise SystemExit("no GND fan-out spot for %s" % failed)
+    return placed, reused
 
 
-# KiCad 10 default DRC severities, with courtyards_overlap downgraded: on this
-# 11.1 mm board the four 1206 caps' courtyards (assembly keep-out margins, not
-# copper) unavoidably overlap.  Copper rules (shorting_items, clearance,
-# track_width, copper_edge_clearance, unconnected_items ...) stay as errors.
+# KiCad 10 default DRC severities.  The rev F placement has no courtyard
+# overlaps, so courtyards_overlap is enforced as an error alongside the copper
+# rules (shorting_items, clearance, track_width, copper_edge_clearance,
+# unconnected_items ...).
 # A COMPLETE map is written so kicad-cli never repopulates it with defaults.
 _SEVERITIES = {
     "annular_width": "error", "clearance": "error", "connection_width": "warning",
     "copper_edge_clearance": "error", "copper_sliver": "warning",
-    "courtyards_overlap": "warning", "creepage": "error",
+    "courtyards_overlap": "error", "creepage": "error",
     "diff_pair_gap_out_of_range": "error",
     "diff_pair_uncoupled_length_too_long": "error", "drill_out_of_range": "error",
     "duplicate_footprints": "warning", "extra_footprint": "warning",
@@ -405,9 +635,9 @@ def main():
             board.Add(fp)
         fp.SetReference(ref)
         fp.SetValue(value)
-        # Silkscreen refdes/value are illegible and overlapping on an 11 mm
-        # board -> hide them for a clean silk layer (assembly uses the
-        # pick-and-place + BOM files instead).
+        # Reference designators and values would be illegible on an 11 mm
+        # board, so they are hidden (assembly uses the BOM and placement
+        # files); the functional legends are added by add_silkscreen().
         fp.Reference().SetVisible(False)
         fp.Value().SetVisible(False)
         x, y, rot = place[ref]
@@ -441,6 +671,8 @@ def main():
         board.Add(seg)
 
     add_edge_keepout(board)
+    add_xlr_keepouts(board, place)
+    add_silkscreen(board)
 
     # issue #1: solid inner GND reference planes + a through-via stitch grid.
     # F.Cu/B.Cu are flooded with GND after routing (route.add_outer_pours);
@@ -450,7 +682,8 @@ def main():
     add_ground_zone(board, gnd, pcbnew.In1_Cu)
     add_ground_zone(board, gnd, pcbnew.In2_Cu)
     n_stitch = add_stitching_vias(board, gnd, place)
-    n_fanout = add_gnd_pad_fanout(board, gnd, fps, place)
+    n_ties = add_pin1_ties(board, gnd, place)
+    n_fanout, n_reused = add_gnd_pad_fanout(board, gnd, fps, place)
     fill_all_zones(board)
 
     board.BuildListOfNets()
@@ -465,9 +698,10 @@ def main():
           not any(fp.IsFlipped() for fp in fps.values()))
     print("Nets:", len(NL.NETS), "->", sorted(NL.NETS))
     print("GND planes: In1.Cu + In2.Cu (solid) | stitch vias:", n_stitch,
-          "| pad-fanout vias:", n_fanout)
-    print("Pad-overlap check: PASS (no shorts) | courtyard overlaps:",
-          len(court_overlaps), "(accepted, silk keep-out margins)")
+          "| pad fan-out: %d new vias, %d reused, all with stub tracks" % (n_fanout, n_reused),
+          "| pin-1 ties:", n_ties)
+    print("Placement check: PASS (no pad or courtyard overlaps) | XLR pin-tip "
+          "clearance: %.2f mm" % NL.XLR_CLEARANCE)
 
 
 if __name__ == "__main__":

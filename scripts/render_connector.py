@@ -24,6 +24,8 @@ import tempfile
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import netlist as NL  # noqa: E402
 BOARD = os.path.join(ROOT, "p48_pip_adapter.kicad_pcb")
 OUT = os.path.join(ROOT, "images", "board_with_connector.webp")
 SCENE = os.path.join(ROOT, "scripts", "render_connector_blender.py")
@@ -59,7 +61,10 @@ def main():
                         "--include-silkscreen", "--include-soldermask",
                         "--subst-models", "--force", BOARD], check=True)
         raw = os.path.join(tmp, "raw.png")
-        subprocess.run([BLENDER, "-b", "-P", SCENE, "--", glb, raw], check=True)
+        # pin x offsets from the board centreline, straight from netlist.py
+        env = dict(os.environ)
+        env["PIN_X"] = ",".join("%.3f" % NL.XLR_FACE_PADS[k][0] for k in ("1", "2", "3"))
+        subprocess.run([BLENDER, "-b", "-P", SCENE, "--", glb, raw], check=True, env=env)
         fg = Image.open(raw).convert("RGBA")
         bg = Image.new("RGBA", fg.size, BG + (255,))
         bg.alpha_composite(fg)

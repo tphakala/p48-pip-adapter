@@ -6,7 +6,7 @@ board for high-sensitivity electret condenser capsules such as the PUI Audio
 PCB thin enough to slip *between* the pins of a Neutrik **NC3MXX** male XLR and
 solder to them directly, so a two-wire electret becomes a self-contained,
 buffered, impedance-balanced phantom mic with nothing hanging off the back. It
-runs on standard phantom power from any mixer, audio interface (such as a
+runs on standard phantom power from a preamp, audio interface (such as a
 Focusrite Scarlett), or field recorder.
 
 ![Populated adapter board](images/board_hero.webp)
@@ -18,118 +18,146 @@ cable runs); this board is the buffered, impedance-balanced front end it points
 to for long cables and true common-mode rejection, squeezed onto a board that
 still fits inside the connector.
 
+> **Status: rev F, verified in simulation only.** The circuit passes the
+> ngspice harness in [`sim/`](sim) and the board passes KiCad's design-rule
+> check, but no rev F board has been built and measured yet. Build one or two
+> and test them before ordering a batch.
+
 > **Order the bare board as 0.8 mm thick.** The thin edge has to fit into the
 > gap between the three Neutrik pins; a standard 1.6 mm board is far too thick.
 > This is a deliberate, load-bearing spec, not a default you can ignore.
 
 ## How it works
 
-The circuit is three parts, one per section below: a capacitance-multiplier
-supply that cleans up the phantom rail, a matched pair of Class-A buffers that
-drive the cable, and a current split that keeps the DC draw equal on both
-phantom pins.
+Phantom power arrives on XLR pins 2 and 3 through the preamp's 6.8 kΩ feed
+resistors. The board hangs an identical output leg on each pin, takes its own
+supply from the current those legs draw, and drives the audio onto pin 2.
 
-### 1. Power supply: capacitance multiplier
+### 1. Two matched output legs
 
-Rather than running the capsule off a noisy Zener directly, the supply is a
-**capacitance multiplier**:
+Each pin has the same small circuit: a PNP emitter follower (BC857C) whose
+emitter looks into the pin through a 47 Ω build-out resistor, and whose
+collector returns the pin current to the capsule supply.
 
-- Phantom power is tapped equally from XLR pins 2 and 3.
-- An 8.2 V Zener (D1) sets a raw voltage reference.
-- A large RC low-pass (100 kΩ + 22 µF) puts the corner well below 1 Hz,
-  scrubbing the Zener's avalanche noise off the reference.
-- An NPN emitter follower (Q1) buffers that silent reference to the ~7.5 V
-  PIP rail that biases the capsule.
+- The base of each follower is biased by a 47 k / 680 k divider **from its own
+  pin**, so the transistor itself drops the pin voltage. Only about 1 V sits
+  across the 330 Ω emitter resistor and its 100 µF bypass capacitor.
+- That low voltage is the point of the arrangement. An ordinary 6.3 V 100 µF
+  ceramic keeps its full capacitance at 1 V, so the output stays low-impedance
+  and flat down to the bottom of the audio band without any large high-voltage
+  capacitors.
+- The divider also makes the current follow the supply. Each pin draws about
+  2.9 mA at 48 V and less on weaker phantom supplies, instead of starving or
+  saturating.
 
-### 2. Audio stage: impedance-balanced Class-A buffer
+### 2. Impedance-balanced output
 
-A two-wire electret can't produce a true differential signal on its own, so the
-board fakes a balanced line the preamp can't tell from the real thing:
+A two-wire electret cannot produce a differential signal on its own, so the
+board presents the preamp with a balanced *source* instead:
 
-- **Pin 2 (hot)** is driven by a PNP emitter follower (Q2), a Class-A buffer
-  that converts the capsule's high output impedance to a low ~78 Ω that
-  drives long cable without treble roll-off.
-- **Pin 3 (cold)** uses an identical PNP (Q3) with its base AC-grounded: no
-  audio, but it matches Q2's ~78 Ω output impedance exactly.
-- To the preamp this looks like a balanced source, so common-mode hum and RF
-  cancel.
+- **Pin 2 (hot)** is driven by Q2, whose base follows the capsule through C2.
+- **Pin 3 (cold)** is driven by Q3, an identical leg with its base AC-grounded
+  through C3 and R5. It carries no audio. R5 stands in for the capsule's source
+  impedance so both legs present the same impedance (about 67 Ω) to the preamp.
+- Because the two legs match, hum and RF picked up equally on both wires cancel
+  in the preamp's differential input.
 
-### 3. DC current balancing
+### 3. Capsule supply from recycled pin current
 
-The circuit pulls roughly **3 mA per pin**, a balanced DC draw that suits any
-balanced input, whether electronically balanced (most audio interfaces and
-modern preamps) or transformer-coupled: pin 2 feeds the hot buffer (Q2); pin 3
-feeds the cold buffer (Q3) plus the regulator.
+Both collectors feed one node, VRAW, which an 8.2 V zener (D1) clamps. R9 and
+C4 low-pass that into the quiet **VPIP** rail (about 7.5 V), and R10 biases the
+capsule from it. The supply therefore costs no extra current, loads both pins
+equally, and runs the zener at a few milliamps where it is quiet.
+
+### 4. Protection and RF
+
+- **D2, D3** stop the followers' base-emitter junctions from being reverse
+  biased when phantom is switched off or a pin is shorted.
+- **D4** clamps the capsule node between ground and VPIP during those same
+  transients.
+- **C6, C7** shunt cable-borne RF at the XLR pins; **C5** does the same at the
+  capsule node and keeps the hot follower well damped.
 
 ## Simulated performance
 
 The circuit is verified headlessly in **ngspice**. The deck is generated from
-[`netlist.py`](netlist.py), the same single source of truth as the board and
-schematic, so the simulation can't drift from the hardware. `sim/run.ps1`
-range-checks 17 design assertions; `sim/plot_response.py` sweeps the wide-band
-response below (10 Hz – 384 kHz).
+[`netlist.py`](netlist.py), the same single source of truth as the board, so
+the simulation cannot drift from the hardware. `sim/run.ps1` range-checks 37
+design assertions; `sim/plot_response.py` sweeps the wide-band response below
+(10 Hz to 384 kHz).
 
 ![Simulated frequency response](images/frequency_response.webp)
 
-- **Flat through the audio band** at −0.56 dB (a near-unity buffer), driving a
-  modelled ~30 m cable into a 2 kΩ preamp.
-- **Flat well into the ultrasonic**: only ~0.6 dB down at **384 kHz** (the
-  192 kHz Nyquist of a 384 kHz sample rate). The trace is referred to the
-  capsule output node, so it shows the *adapter electronics in isolation*: with
-  a wide-band capsule the circuit is not the bottleneck for ultrasonic work such
-  as **bat-call recording**. (The stock AOM-5024 electret rolls off far earlier;
-  swap it for an ultrasonic-capable capsule for that use.)
-- **~78 Ω source impedance**, flat from the audio band into the ultrasonic, low
-  enough to drive long cable without HF loss and to look benign to any balanced
-  input.
-- The **gentle sub-50 Hz roll-off** is the CB2/CB3 emitter bypass, and it is
-  deliberate: some LF attenuation is desirable here and it keeps those bypass
-  caps small.
+- **Flat through the audio band** at −0.6 dB (a near-unity buffer), within
+  0.02 dB from 20 Hz to 20 kHz, driving a modelled 30 m cable into a 2 kΩ preamp.
+- **About 67 Ω source impedance on both legs**, flat from 100 Hz into the
+  ultrasonic and rising gently below that.
+- **Common-mode rejection** limited only by part tolerances. A 200-run
+  tolerance sweep (`sim/tolerance.py`) gives a median of about 62 dB at 50 Hz
+  and 72 dB at 1 kHz, with a worst case of about 52 dB at 50 Hz.
+- **Headroom to spare at 48 V**: 0.02 % THD at 1.3 Vrms from the capsule, which
+  is above what the AOM-5024 delivers at its rated 110 dB SPL maximum.
+- **Works across phantom supplies**: 2.9 mA per pin at 48 V (2.6 to 3.2 mA from
+  44 to 52 V), 1.9 mA on IEC P24, and 1.1 mA on 24 V through 6.8 kΩ feeds.
+  12 V phantom is not supported.
+- **Ultrasonic use**: the electronics are only about 0.8 dB down at 384 kHz
+  with the 30 m cable model, so with a wide-band capsule the adapter is not the
+  bottleneck for bat-call recording. (The stock AOM-5024 rolls off far earlier.)
 
-See [`sim/README.md`](sim/README.md) for the harness and the full assertion list.
+These are simulation results. Zener noise is not modelled, the transistor model
+is a representative one, and the capsule is a stand-in. See
+[`sim/README.md`](sim/README.md) for the harness, the full assertion list and
+the caveats.
 
 ## The board
 
 Four copper layers, everything on the **top** side for single-sided assembly.
-The two inner layers are **solid ground planes**, a real on-board Faraday cage
-for the µV front end, via-stitched to the outer ground pours and to the XLR
-pin-1 ground, backing up the grounded zinc shell:
+The two inner layers are **solid ground planes**, via-stitched to the outer
+ground pours and to the XLR pin-1 ground:
 
 | Layer | Net / role |
 | :-- | :-- |
 | **F.Cu** | signal routing + all component placement, GND flood-fill |
 | **In1.Cu** | solid ground plane (shield / image plane under the signal) |
-| **In2.Cu** | solid ground plane (second reference for the back-side routing) |
-| **B.Cu** | GND pour + the few signal escapes + the XLR pin-3 pad |
+| **In2.Cu** | solid ground plane |
+| **B.Cu** | GND pour, a few short links and the XLR pin-3 pad |
 
-Signal routing is confined to the outer layers so the inner planes stay
-unbroken; the supply nets (P2/P3/VPIP/VREF) use a wider 0.25 mm **Power**
-netclass, while GND is distributed by the planes rather than as tracks.
+The hot leg runs down the right-hand side (capsule + pad, Q2, XLR pin 2) and
+the cold leg mirrors it on the left, so no signal crosses the board. Every
+ground pad has its own via and stub into the planes. The pin-carrying nets use
+a wider 0.25 mm **Power** netclass.
 
-![Top side, the two-column component layout](images/board_top.webp)
+![Top side](images/board_top.webp)
+
+### Markings
+
+The silkscreen carries the legends you need for hand wiring:
+
+- **+** and **−** beside the capsule holes, on **both** faces.
+- **1** and **2** above the front XLR pads, **3** beside the back XLR pad.
+- **P48-PIP F** (the revision) on the back.
 
 ### XLR sandwich mount
 
 The thin board edge slides **between** the three NC3MXX pins (7.62 mm cup
 spacing) and the pins solder to the board faces, pins 1 and 2 on the front and
-pin 3 on the back:
+pin 3 on the back. The pads are centred on the board, so the board sits on the
+connector axis:
 
 | Pin | Net | Face | x (mm) |
 | :-- | :-- | :-- | :-- |
-| 1 | GND | front | 1.90 |
-| 2 | hot | front | 9.52 |
-| 3 | cold | back | 5.71 |
+| 1 | GND | front | 1.74 |
+| 2 | hot | front | 9.36 |
+| 3 | cold | back | 5.55 |
 
 ![Reverse side: the centred pin-3 pad](images/board_bottom.webp)
 
 The three XLR pads are **8 mm long**: the internal Neutrik pin runs ~5 mm along
 the board and the pad extends 3 mm past the pin tip so there's copper to hand-
-solder to. The pin tip keeps ≥ 5 mm clearance to the nearest component; the
-35.3 mm board length is *derived* from that constraint in `netlist.py`.
-
-The board's thin edge slots straight **between** the three XLR pins (pins 1 & 2
-against the front component face, pin 3 against the back), with the pad end
-seated against the connector body and the mating pins left free for the preamp.
+solder to. The pin tips keep 5.3 mm clearance to the nearest component, and no
+other net's track or via comes within 0.5 mm of an XLR pad on its own layer,
+so a generous solder fillet cannot bridge onto a neighbouring net. Two columns of ground vias
+run between the pads.
 
 ![The board slotted between the three pins of an XLR connector](images/board_with_connector.webp)
 
@@ -139,64 +167,69 @@ fused solid whose pins can't be isolated, so the pins are drawn to match.</sub>
 
 ## Schematic
 
-The full circuit, drawn from [`netlist.py`](netlist.py), the single source of
-truth. On the left, the capacitance-multiplier reference/regulator (D1 zener,
-R9/C4 sub-1 Hz filter, Q1 emitter follower) produces the clean **VPIP** rail; R10
-biases the capsule; and the two impedance-matched PNP emitter followers (Q2 hot,
-Q3 cold) draw the balanced ~3 mA per phantom pin, each with its CBx/RBx emitter-
-bypass network for the low-Z output. This figure is drawn directly from the same
-netlist that synthesizes the board, so the two cannot disagree.
+The full circuit, drawn from the same connectivity as [`netlist.py`](netlist.py).
+The grey part at the top is the phantom supply inside the preamp, shown so it is
+clear where the 48 V comes from; it is not on this board.
 
 ![Schematic](images/schematic.webp)
 
+Read it left to right: the capsule and its filtered supply on the left, the hot
+leg (Q2, XLR pin 2) in the middle and the identical cold leg (Q3, XLR pin 3) on
+the right. Both collectors drop into the VRAW rail along the bottom, which the
+zener clamps and R9/C4 filter back up to the capsule.
+
 ## Bill of materials
 
-All parts are SMD to fit the 11.1 mm width. Component values are nominal
-(derived from the architecture and standard P48→PIP practice) and may benefit
-from bench tuning before a production run.
+All parts are SMD. Values were chosen and verified in simulation and may still
+want small adjustments after a bench test.
 
-| Ref | Value | Package | Function |
-| :-- | :-- | :-- | :-- |
-| Q1 | MMBT3904 | SOT-23 | NPN, regulator emitter follower |
-| Q2, Q3 | MMBT3906 | SOT-23 | PNP, hot / cold audio buffers |
-| D1 | 8.2 V Zener | SOD-323 | voltage reference |
-| C1, C2, C3 | 22 µF 50 V | 1206 | filtering / DC blocking |
-| C4 | 47 µF 50 V | 1206 | VREF filter (sub-1 Hz corner) |
-| C5 | 10 µF 16 V | 0805 | PIP rail bypass |
-| CB2, CB3 | 22 µF 50 V X7R | 1206 | emitter bypass → low-Z output |
-| R1 | 7.5 kΩ | 1206 | hot buffer emitter feed (thermal, 1206) |
-| R2 | 10 kΩ | 1206 | cold buffer emitter feed (thermal, 1206) |
-| R3, R4, R6, R7 | 100 kΩ | 0603 | bias dividers |
-| R8 | 1 kΩ | 0603 | regulator base stopper |
-| R9 | 47 kΩ | 0603 | VREF feed |
-| R10 | 6.8 kΩ | 0603 | mic bias |
-| RB2, RB3 | 47 Ω | 0603 | emitter-bypass series stopper (cable stability) |
+| Ref | Value | Package | Specification | Function |
+| :-- | :-- | :-- | :-- | :-- |
+| Q2, Q3 | BC857C | SOT-23 | PNP, 45 V, hFE group C (420-800) | hot / cold output followers |
+| D1 | 8.2 V zener | SOD-323 | 5 %, ≥ 200 mW | capsule supply clamp |
+| D2, D3 | 1N4148WS | SOD-323 | switching diode | follower base-emitter protection |
+| D4 | BAV99 | SOT-23 | dual series diode | capsule node clamp |
+| R1, R2 | 330 Ω | 0603 | 1 % | emitter resistors |
+| CB2, CB3 | 100 µF | 1206 | 6.3 V X5R | emitter bypass |
+| RB2, RB3 | 47 Ω | 0603 | 1 % | output build-out (cable stability) |
+| R3, R6 | 47 kΩ | 0603 | 1 % | base dividers, pin side |
+| R4, R7 | 680 kΩ | 0603 | 1 % | base dividers, ground side |
+| C2, C3 | 1 µF | 0805 | **50 V** X7R | base coupling / AC ground |
+| R5 | 5.6 kΩ | 0603 | 1 % | cold-leg source-impedance match |
+| C1 | 100 nF | 0603 | 16 V or higher, X7R | VRAW bypass |
+| R9 | 2.2 kΩ | 0603 | 1 % | VRAW to VPIP filter |
+| C4 | 47 µF | 1206 | 16 V X5R | VPIP filter reservoir |
+| R10 | 6.8 kΩ | 0603 | 1 % | capsule load / bias |
+| C5 | 22 pF | 0603 | 50 V C0G | capsule node RF shunt |
+| C6, C7 | 470 pF | 0603 | C0G, 50 V or higher | XLR pin RF shunts |
 
-R1/R2 are **1206** (not 0603): each dissipates continuously inside the sealed
-XLR shell, and 1206's 250 mW rating keeps a comfortable margin at 80 °C ambient.
-CB2/CB3 sit across ~23 V DC, so they **must be 50 V rated** (X7R). There is
-intentionally **no R5**. The full derived netlist (the single source of truth)
-lives in [`netlist.py`](netlist.py) and is documented in [SPEC.md](SPEC.md); the
-board is synthesized from it (schematic-free) and the schematic figure above is
-drawn from the same netlist, so they cannot disagree.
+Three things matter when sourcing:
+
+- **Q2/Q3 must be the C gain group** (BC857C, or BC860C as a drop-in). The bias
+  dividers and the leg matching both assume a gain of 420 or more.
+- **C2/C3 must be 50 V parts.** They carry about 21 V DC.
+- **CB2/CB3 can be 220 µF** in the same footprint for about 6 dB better
+  worst-case hum rejection at 50 Hz; 100 µF is the baseline.
+
+`python export_assembly.py` writes the same list to `assembly/bom.csv` and the
+component positions to `assembly/cpl.csv`.
 
 ## Manufacturing status
 
 - **4-layer, 11.1 × 35.3 × 0.8 mm**, all parts top-side (single-sided assembly).
-- **DRC: 0 errors, 0 unconnected pads, 0 footprint errors** (`kicad-cli pcb drc`).
+- **DRC: 0 violations at every severity, 0 unconnected pads, no courtyard
+  overlaps** (`kicad-cli pcb drc --severity-all`).
 - Track 0.15 mm (0.25 mm on the Power netclass), clearance 0.125 mm, vias
-  0.6 / 0.3 mm, copper-to-edge ≥ 0.25 mm, solid In1/In2 ground planes with GND
-  via stitching, all within JLCPCB / PCBWay standard 4-layer capability.
+  0.6 / 0.3 mm and tented, copper-to-edge ≥ 0.25 mm, solid In1/In2 ground planes
+  with GND via stitching, all within JLCPCB / PCBWay standard 4-layer capability.
 - Fab package: Gerber X2 + Excellon drill (PTH/NPTH separated) in
   [`Gerbers_PCBWay/`](Gerbers_PCBWay), zipped as `P48_Adapter_PCBWay.zip`.
+- Assembly package: [`assembly/bom.csv`](assembly/bom.csv) and
+  [`assembly/cpl.csv`](assembly/cpl.csv). Check part rotations in the assembly
+  house's preview before ordering.
 
-**Known trade-off.** At 11.1 mm wide with six 1206 caps and two 1206 resistors,
-the KiCad *courtyards* (assembly keep-out margins, ~4.7 mm for a 1206) unavoidably
-overlap. There are no copper shorts (pad-to-pad clearance is fully enforced), so
-the `courtyards_overlap` rule is downgraded to a warning. To remove it entirely,
-move the 1206 parts to smaller packages or widen the board. Silkscreen reference
-designators are hidden (illegible at this density); use the BOM and placement
-data for assembly.
+Reference designators are not printed (they would be illegible at this
+density); use the BOM and placement files.
 
 ## Mechanical fit test
 
@@ -207,6 +240,9 @@ body size and height, raised solder pads, and the three long flat XLR solder
 pads running along the board from the connector edge. Print flat, components up.
 
 ![3D-printable fit-test coupon](images/fit_test.webp)
+
+The outline is unchanged from rev E, so an existing fit test or housing still
+applies. Only the XLR pads moved, by 0.16 mm, to centre them on the board.
 
 ### Soldering to the connector
 
@@ -230,6 +266,23 @@ Solder in this order:
 Soldering pins 1 and 2 before pin 3 keeps the board from being stressed while
 it is wedged between the cups.
 
+### Wiring the capsule
+
+Hold the board component side up with the capsule holes at the top:
+
+- The **right-hand hole, marked +**, takes the capsule's output wire.
+- The **left-hand hole, marked −**, takes the capsule's ground wire.
+
+The same marks are printed on the back. On the AOM-5024 the ground pad is the
+one with continuity to the metal can; the other is the output. If in doubt,
+check with a meter: the board's − hole has continuity to the XLR pin-1 pad.
+
+The adapter does not invert between the capsule's output and pin 2. Whether
+positive sound pressure then gives a positive voltage on pin 2 depends on the
+capsule, which its data sheet does not state. If a comparison against a known
+microphone shows the polarity inverted, either flip it in software or swap the
+two base networks as described in `netlist.py`.
+
 ## Automated build pipeline
 
 The whole board is generated headlessly from `netlist.py`, with no manual KiCad
@@ -241,46 +294,73 @@ KPY="$LOCALAPPDATA/Programs/KiCad/10.0/bin/python.exe"
 
 "$KPY" route.py            # build a pristine board + route it (build_pcb + Freerouting)
 python export_gerbers.py   # Gerbers + drill -> Gerbers_PCBWay/ + zip
-python gen_fittest.py      # 3D-printable fit-test STL
+python export_assembly.py  # BOM + placement list -> assembly/
+"$KPY" gen_fittest.py      # 3D-printable fit-test STL
 python scripts/render_previews.py   # regenerate the images/ previews
+pwsh -File sim/run.ps1     # ngspice design assertions
 ```
 
 - **`build_pcb.py`**: schematic-free board synthesis. Loads standard + custom
   (XLR / capsule) footprints, assigns every pad to its net, sets the 4-layer
-  stackup, the Power netclass and design rules, draws the outline, places all
-  parts with a collision-checked parametric auto-placer (two columns, all
-  top-side), lays the solid In1/In2 GND planes and pours, and drops the GND
-  stitch + pad-fanout via grid.
+  stackup, the Power netclass and design rules, draws the outline and the
+  silkscreen legends, places all parts from the row table in `netlist.py`
+  (failing on any pad or courtyard overlap), lays the solid In1/In2 GND planes,
+  gives every GND pad its own via and stub, adds the keep-clear strips around
+  the XLR pads and drops the GND stitching vias.
 - **`route.py`**: regenerates a pristine board, exports a Specctra DSN,
   **relabels the inner layers as plane layers** so signal routing stays on the
   outer copper and the GND planes stay unbroken, runs **Freerouting fully
-  headless** (`-Djava.awt.headless=true` + `gui.enabled=false`, no window ever
-  opens), imports the routes with a built-in SES parser, then floods F.Cu/B.Cu
-  with GND and refills. Result: 100 % routed, 0 unconnected.
+  headless** with its telemetry switched off, imports the routes with a
+  built-in SES parser, then floods F.Cu/B.Cu with GND and refills. Result:
+  100 % routed, 0 unconnected.
 - **`export_gerbers.py`**: Gerber X2 + Excellon via `kicad-cli`, zipped for fab.
+- **`export_assembly.py`**: BOM from `netlist.py`, placements from the board.
 - **`gen_fittest.py`**: extracts the routed geometry into the fit-test STL.
 - **`scripts/render_previews.py`**: the preview images above, from the board
   (kicad-cli raytracer) and the fit-test STL (Blender).
 - **`scripts/render_connector.py`**: the sandwich-mount render. Exports the
   board to GLB and renders it in Blender between three modelled gold pins placed
   at the board's real XLR-pad positions (no third-party connector model needed).
-- **`scripts/gen_schematic.py`**: the wired schematic figure, drawn from
-  `netlist.py` with schemdraw (SVG → WebP via Inkscape). This is the schematic
-  of record: the board is synthesized directly from the netlist, so there is no
-  separate hand-drawn KiCad schematic to fall out of sync.
+- **`scripts/gen_schematic.py`**: the schematic figure, drawn with schemdraw
+  (SVG → WebP via Inkscape). It checks every value it prints against
+  `netlist.py` and refuses to run if they disagree. The board is synthesized
+  directly from the netlist, so there is no separate hand-drawn KiCad schematic
+  to fall out of sync.
 
 ### Toolchain
 
-Built with **KiCad 10**, `kicad-cli`, **Freerouting**, **Blender** (previews)
-and **OpenSCAD** (fit-test model). Tool paths in the scripts are set for the
-author's Windows install (`route.py`, `export_gerbers.py`); adjust them, or set
-the `KICAD_CLI` / `BLENDER` environment variables the render script reads, for
-your own machine.
+Built with **KiCad 10**, `kicad-cli`, **Freerouting**, **ngspice**, **Blender**
+(previews) and **OpenSCAD** (fit-test model). Tool paths in the scripts are set
+for the author's Windows install (`build_pcb.py`, `route.py`,
+`export_gerbers.py`, `gen_fittest.py`); adjust them for your own machine. The
+render scripts and `export_assembly.py` find their tools through the
+`KICAD_CLI` / `BLENDER` environment variables or PATH.
+
+## Revision history
+
+**Rev F** (current) redesigned the output stage and the board after a design
+review of rev E. What changed and why:
+
+| Rev E | Problem | Rev F |
+| :-- | :-- | :-- |
+| 7.5 k / 10 k emitter resistors with 22 µF 50 V bypass caps holding ~22 V | caps of that rating lose most of their capacitance under bias: bass loss and poor hum rejection | bases biased from the pins, so the bypass caps hold ~1 V and keep their value |
+| hot leg 79 Ω, cold leg 59 Ω | common-mode rejection capped near 50 dB | legs matched to within about 2 Ω (R5) |
+| no base-emitter protection | 13 to 21 V reverse stress when phantom drops quickly; ~250 mA through the junction if a pin is shorted | D2, D3 and D4 hold it under 1 V |
+| filter capacitor directly across the zener | zener noise only filtered above ~15 to 35 Hz | zener at 5 mA, then a real R9/C4 low-pass |
+| no RF parts | cable-borne RF reached the followers | C5, C6, C7 |
+| pin 3 fed the supply as well as its follower | legs loaded unequally | both collectors feed the supply equally |
+| no silkscreen legends | capsule polarity and pin numbers had to be traced | +, −, 1, 2, 3 and the revision are printed |
+| courtyards overlapped; tracks ran 0.18 mm from an XLR pad | assembly and solder-bridge risk | no courtyard overlaps; 0.5 mm keep-clear around the XLR pads |
+| four ground connections, including the XLR pin-1 pad, relied on the top copper pour alone | fragile grounding | every ground pad has its own via and stub; pin 1 is tied to a row of plane vias |
+
+**If you have a rev E board:** it has no markings, and its capsule **+** hole is
+the **left-hand** one (component side up, capsule holes at the top), the
+opposite of rev F. Its − hole has continuity to the front-left XLR pad.
 
 ## Design notes
 
 Dimensional provenance, the full derived netlist, and the reasoning behind the
-placement and design rules live in [SPEC.md](SPEC.md).
+circuit values, the placement and the design rules live in [SPEC.md](SPEC.md).
 
 ## License
 

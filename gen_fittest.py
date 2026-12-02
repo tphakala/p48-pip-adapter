@@ -3,8 +3,8 @@ Generate a 3D-printable mechanical FIT-TEST model of the routed PCB.
 
 Extracts the real geometry from p48_pip_adapter.kicad_pcb and emits a
 parametric OpenSCAD model + STL:
-  * exact 11.1 x 25 mm outline and board thickness,
-  * through-holes for the 3 XLR solder-cup pins and 2 capsule pads,
+  * exact board outline and thickness (from netlist.py),
+  * through-holes for the 2 capsule pads and long flat pads for the 3 XLR pins,
   * every SMD component embossed as a raised block at its true body size and
     height (so you can check clearance inside the Neutrik chuck),
   * every pad raised as a "solder point",
@@ -31,12 +31,15 @@ STL = os.path.join(OUTDIR, "p48_fittest.stl")
 OPENSCAD = r"C:\Program Files\OpenSCAD\openscad.com"
 
 # footprint -> (body_len, body_wid, height) mm  (real component envelopes)
+# Heights are the tallest part expected in each footprint on this board (the
+# 100 uF 1206 and the 1 uF 50 V 0805 are thicker than generic chips).
 BODY = {
     ("Resistor_SMD", "R_0603_1608Metric"): (1.60, 0.80, 0.45),
-    ("Capacitor_SMD", "C_1206_3216Metric"): (3.20, 1.60, 1.50),
-    ("Capacitor_SMD", "C_0805_2012Metric"): (2.00, 1.25, 0.85),
+    ("Capacitor_SMD", "C_0603_1608Metric"): (1.60, 0.80, 0.85),
+    ("Capacitor_SMD", "C_1206_3216Metric"): (3.20, 1.60, 1.80),
+    ("Capacitor_SMD", "C_0805_2012Metric"): (2.00, 1.25, 1.35),
     ("Package_TO_SOT_SMD", "SOT-23"): (2.90, 1.30, 1.10),
-    ("Diode_SMD", "D_SOD-323"): (1.80, 1.25, 0.95),
+    ("Diode_SMD", "D_SOD-323"): (1.80, 1.25, 1.00),
 }
 
 
@@ -55,6 +58,8 @@ def extract():
         ref = fp.GetReference()
         fx, fy = mm(fp.GetPosition().x), mm(fp.GetPosition().y)
         key = refkey.get(ref)
+        if key is not None and key[0] != "custom" and key not in BODY:
+            raise SystemExit("no body size for footprint %s (%s)" % (key, ref))
         if key in BODY:
             bl, bw, bh = BODY[key]
             bodies.append((fx, L - fy, bl, bw, bh, -fp.GetOrientationDegrees()))

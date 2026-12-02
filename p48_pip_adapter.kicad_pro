@@ -80,7 +80,7 @@
         "connection_width": "warning",
         "copper_edge_clearance": "error",
         "copper_sliver": "warning",
-        "courtyards_overlap": "warning",
+        "courtyards_overlap": "error",
         "creepage": "error",
         "diff_pair_gap_out_of_range": "error",
         "diff_pair_uncoupled_length_too_long": "error",
@@ -332,11 +332,27 @@
       },
       {
         "netclass": "Power",
-        "pattern": "VPIP"
+        "pattern": "T2"
       },
       {
         "netclass": "Power",
-        "pattern": "VREF"
+        "pattern": "T3"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "Q2E"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "Q3E"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "VRAW"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "VPIP"
       }
     ]
   },
