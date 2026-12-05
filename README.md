@@ -360,10 +360,6 @@ review of rev E. What changed and why:
 | courtyards overlapped; tracks ran 0.18 mm from an XLR pad | assembly and solder-bridge risk | no courtyard overlaps; 0.5 mm keep-clear around the XLR pads |
 | four ground connections, including the XLR pin-1 pad, relied on the top copper pour alone | fragile grounding | every ground pad has its own via and stub; pin 1 is tied to a row of plane vias |
 
-**If you have a rev E board:** it has no markings, and its capsule **+** hole is
-the **left-hand** one (component side up, capsule holes at the top), the
-opposite of rev F. Its − hole has continuity to the front-left XLR pad.
-
 ## Design notes
 
 Dimensional provenance, the full derived netlist, and the reasoning behind the
