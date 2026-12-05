@@ -6,7 +6,7 @@ shells out to kicad-cli); no KiCad GUI required:
     python export_gerbers.py
 
 Layers: F.Cu, In1.Cu (GND plane), In2.Cu (GND plane), B.Cu, both silk, both
-mask, edge.  Order as a 4-layer board, 0.8 mm finished thickness.
+mask, edge.  Order as a 4-layer board, 0.8 mm finished thickness, ENIG finish.
 """
 import os
 import shutil
@@ -62,6 +62,7 @@ def main():
     for f in files:
         print("  ", f)
     print("\nZip:", ZIP + ".zip", "(%d bytes)" % os.path.getsize(ZIP + ".zip"))
+    print("Order as: 4-layer, 0.8 mm finished thickness, ENIG surface finish.")
 
 
 if __name__ == "__main__":

@@ -46,8 +46,8 @@ def make_tht_footprint(board, name, pad_map, drill, size):
         pad = pcbnew.PAD(fp)
         pad.SetNumber(num)
         pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
-        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-        pad.SetSize(V(size, size))
+        pad.SetShape(pcbnew.PAD_SHAPE_OVAL)     # a circle when size is square
+        pad.SetSize(V(*size))
         pad.SetDrillSize(V(drill, drill))
         pad.SetLayerSet(pad.PTHMask())
         fp.Add(pad)
@@ -58,9 +58,11 @@ def make_tht_footprint(board, name, pad_map, drill, size):
 
 
 def _smd_lset(front):
+    """Copper + mask opening, no paste: the XLR pads are hand-soldered, and
+    paste reflowed onto them would leave a bump in the way of the pins."""
     ls = pcbnew.LSET()
-    layers = ((pcbnew.F_Cu, pcbnew.F_Mask, pcbnew.F_Paste) if front
-              else (pcbnew.B_Cu, pcbnew.B_Mask, pcbnew.B_Paste))
+    layers = ((pcbnew.F_Cu, pcbnew.F_Mask) if front
+              else (pcbnew.B_Cu, pcbnew.B_Mask))
     for lid in layers:
         ls.AddLayer(lid)
     return ls

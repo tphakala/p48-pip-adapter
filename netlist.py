@@ -175,7 +175,7 @@ COURTYARD = {
     FP_R0603: (3.05, 1.55), FP_C0603: (3.05, 1.55),
     FP_C1206: (4.69, 2.39), FP_C0805: (3.49, 2.05),
     FP_SOT23: (3.95, 3.49), FP_SOD323: (3.29, 1.99),
-    FP_XLR: (9.8, 8.4), FP_MIC: (5.4, 2.0),
+    FP_XLR: (9.8, 8.4), FP_MIC: (7.0, 2.6),
 }
 # real pad-copper extent (X, Y mm) at rotation 0 -- used for the copper-overlap
 # check and for keeping stitching vias off pads
@@ -183,7 +183,7 @@ PAD_EXTENT = {
     FP_R0603: (2.45, 0.95), FP_C0603: (2.45, 0.95),
     FP_C1206: (4.10, 1.80), FP_C0805: (2.90, 1.45),
     FP_SOT23: (3.35, 2.50), FP_SOD323: (2.70, 0.45),
-    FP_XLR: (9.6, 8.0), FP_MIC: (5.0, 1.4),
+    FP_XLR: (9.6, 8.0), FP_MIC: (6.6, 2.2),
 }
 
 _Y0 = 4.1               # first row centre (clears the capsule pads and their labels)
@@ -293,14 +293,15 @@ MIC_PADS = {  # pad -> (dx, dy)
     "2": (-2.0, 0.0),   # capsule -  (case / ground)   -- LEFT-hand hole
 }
 MIC_DRILL = 0.8
-MIC_SIZE  = 1.4
+MIC_SIZE  = (2.6, 2.2)  # oval pad (X, Y mm): a wide land, these two are hand-soldered
 
 # Silkscreen legends (x, y in board mm).  Capsule polarity is marked on BOTH
 # faces; the XLR pin numbers are marked on the face their pad is on.
 REV = "F"
+_SILK_POL_DX = MIC_SIZE[0] / 2.0 + 0.8   # glyph centre, clear of the pad edge
 SILK_POLARITY = [   # (sign, x, y) -- drawn as line glyphs on F and B silk
-    ("+", BOARD_W / 2.0 + MIC_PADS["1"][0] + 1.8, 2.0),
-    ("-", BOARD_W / 2.0 + MIC_PADS["2"][0] - 1.8, 2.0),
+    ("+", BOARD_W / 2.0 + MIC_PADS["1"][0] + _SILK_POL_DX, 2.0),
+    ("-", BOARD_W / 2.0 + MIC_PADS["2"][0] - _SILK_POL_DX, 2.0),
 ]
 _label_y = round(_pad_top - 0.95, 3)
 SILK_TEXT = [       # (text, x, y, side, height_mm, rotation_deg)

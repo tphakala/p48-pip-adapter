@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-Render images/board_with_connector.png: the routed board slotted into a bare
-3-pin XLR pin insert, showing the sandwich mount -- pins 1 & 2 on the front
+Render images/board_with_connector.webp: the routed board soldered into a
+Neutrik NC3MXX male XLR, showing the sandwich mount: pins 1 and 2 on the front
 (component) face, pin 3 on the back.
 
-The board is exported to GLB by kicad-cli; the pin insert + three gold pins are
-modelled in Blender at the board's real XLR-pad positions (netlist.py), so no
-third-party connector model is needed.  (The real Neutrik NC3MXX STEP is one
-fused solid whose pins can't be cleanly isolated, so the pins are modelled.)
-Blender renders on a transparent film and the result is composited over grey.
+The board is exported to GLB by kicad-cli.  The connector (pins, insert, solder
+cups, ground lug and a half section of the housing) is modelled in Blender from
+Neutrik's published dimensions, so no third-party connector model is needed;
+see scripts/render_connector_blender.py.  Blender renders on a transparent film
+and the result is composited over grey.
 
     python scripts/render_connector.py
 
 Tools auto-detected from PATH / common install dirs; override with KICAD_CLI /
-BLENDER.  Camera via AZ / EL env vars.
+BLENDER.  Camera via AZ / EL env vars; HOUSING=0 leaves the housing out; OUT
+overrides the output path.
 """
 import os
 import shutil
@@ -27,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import netlist as NL  # noqa: E402
 BOARD = os.path.join(ROOT, "p48_pip_adapter.kicad_pcb")
-OUT = os.path.join(ROOT, "images", "board_with_connector.webp")
+OUT = os.environ.get("OUT") or os.path.join(ROOT, "images", "board_with_connector.webp")
 SCENE = os.path.join(ROOT, "scripts", "render_connector_blender.py")
 BG = (235, 235, 237)
 
@@ -61,9 +62,12 @@ def main():
                         "--include-silkscreen", "--include-soldermask",
                         "--subst-models", "--force", BOARD], check=True)
         raw = os.path.join(tmp, "raw.png")
-        # pin x offsets from the board centreline, straight from netlist.py
         env = dict(os.environ)
-        env["PIN_X"] = ",".join("%.3f" % NL.XLR_FACE_PADS[k][0] for k in ("1", "2", "3"))
+        env["BOARD_T"] = "%.3f" % NL.BOARD_T
+        # the hand-soldered pads stay bare ENIG gold: how far each group reaches
+        # in from its end of the board (XLR pads, capsule pads)
+        env["GOLD_XLR"] = "%.3f" % (NL.XLR_EDGE_GAP + NL.XLR_PAD_LEN + 0.3)
+        env["GOLD_MIC"] = "%.3f" % (NL.placement()["MIC1"][1] + NL.MIC_SIZE[1] / 2.0 + 0.2)
         subprocess.run([BLENDER, "-b", "-P", SCENE, "--", glb, raw], check=True, env=env)
         fg = Image.open(raw).convert("RGBA")
         bg = Image.new("RGBA", fg.size, BG + (255,))
