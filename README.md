@@ -27,6 +27,11 @@ still fits inside the connector.
 > gap between the three Neutrik pins; a standard 1.6 mm board is far too thick.
 > This is a deliberate, load-bearing spec, not a default you can ignore.
 
+> **Order it with ENIG (immersion gold) finish.** The XLR pads are longer than
+> the pins that solder to them, so part of each pad stays exposed for the life
+> of the board; gold keeps that copper from tarnishing and is easy to
+> hand-solder. The finish is chosen on the fab's order form, not in the Gerbers.
+
 ## How it works
 
 Phantom power arrives on XLR pins 2 and 3 through the preamp's 6.8 kΩ feed
@@ -161,9 +166,9 @@ run between the pads.
 
 ![The board slotted between the three pins of an XLR connector](images/board_with_connector.webp)
 
-<sub>The bare pin insert is modelled at this board's actual XLR-pad positions
-(from `netlist.py`) to show the sandwich mount; the Neutrik NC3MXX STEP is one
-fused solid whose pins can't be isolated, so the pins are drawn to match.</sub>
+<sub>The connector is modelled from Neutrik's published NC3MXX dimensions
+(pins, insert, solder cups, ground lug); the housing is drawn as a half section
+so the sandwich mount stays visible.</sub>
 
 ## Schematic
 
@@ -216,7 +221,8 @@ component positions to `assembly/cpl.csv`.
 
 ## Manufacturing status
 
-- **4-layer, 11.1 × 35.3 × 0.8 mm**, all parts top-side (single-sided assembly).
+- **4-layer, 11.1 × 35.3 × 0.8 mm, ENIG finish**, all parts top-side
+  (single-sided assembly).
 - **DRC: 0 violations at every severity, 0 unconnected pads, no courtyard
   overlaps** (`kicad-cli pcb drc --severity-all`).
 - Track 0.15 mm (0.25 mm on the Power netclass), clearance 0.125 mm, vias
@@ -319,8 +325,9 @@ pwsh -File sim/run.ps1     # ngspice design assertions
 - **`scripts/render_previews.py`**: the preview images above, from the board
   (kicad-cli raytracer) and the fit-test STL (Blender).
 - **`scripts/render_connector.py`**: the sandwich-mount render. Exports the
-  board to GLB and renders it in Blender between three modelled gold pins placed
-  at the board's real XLR-pad positions (no third-party connector model needed).
+  board to GLB and renders it in Blender inside a modelled NC3MXX: pins, insert,
+  solder cups and a half-section housing, built from Neutrik's published
+  dimensions (no third-party connector model needed).
 - **`scripts/gen_schematic.py`**: the schematic figure, drawn with schemdraw
   (SVG → WebP via Inkscape). It checks every value it prints against
   `netlist.py` and refuses to run if they disagree. The board is synthesized

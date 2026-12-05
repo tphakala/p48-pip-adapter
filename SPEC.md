@@ -196,7 +196,9 @@ courtyard, so no two courtyards overlap.
   VPIP), clearance 0.125 mm, vias 0.6 mm / 0.3 mm drill, tented.
 - Copper-to-edge ≥ 0.25 mm (an edge keepout enforces a fab-safe margin).
 
-All within JLCPCB / PCBWay standard 4-layer capability.
+All within JLCPCB / PCBWay standard 4-layer capability. Surface finish: ENIG
+(selected on the order form), so the exposed part of the hand-soldered pads
+does not tarnish.
 
 ## Custom footprints
 
@@ -209,7 +211,8 @@ library:
   the board edge goes between the pins, so `BOARD_T` (0.8 mm) must be less than
   the pin-1/2 to pin-3 gap.
 - **`MIC_2pad`**: two through-hole solder points at the top edge for the
-  capsule leads (0.8 mm drill, 1.4 mm pad). Pad 1 (capsule +) is the right-hand
+  capsule leads (0.8 mm drill, 2.6 × 2.2 mm oval pad, sized for hand
+  soldering). Pad 1 (capsule +) is the right-hand
   hole seen from the component side.
 
 ## Known limits and open items
